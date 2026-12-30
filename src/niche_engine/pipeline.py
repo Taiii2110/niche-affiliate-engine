@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from niche_engine.agents.editor import EditorAgent
-from niche_engine.agents.publisher import PublisherOrchestrator
+from niche_engine.agents.publisher import PublisherOrchestrator, ThreadsPublisher
 from niche_engine.agents.scout import ScoutAgent
 from niche_engine.bot.approval_bot import TelegramApprovalBot
 from niche_engine.config import AppSettings, NicheConfig, load_niche_config
@@ -21,6 +22,11 @@ from niche_engine.supabase_storage import SupabaseStorage
 logger = logging.getLogger(__name__)
 
 
+def _parse_vnd_display(display: str) -> int:
+    digits = re.sub(r"[^\d]", "", display or "")
+    return int(digits) if digits.isdigit() else 0
+
+
 def create_storage(settings: AppSettings) -> EngineStorage | SupabaseStorage:
     if settings.supabase_url.strip() and settings.supabase_service_role_key.strip():
         logger.info("Using Supabase shared cloud DB: %s", settings.supabase_url.strip())
@@ -31,8 +37,8 @@ def create_storage(settings: AppSettings) -> EngineStorage | SupabaseStorage:
     return EngineStorage(settings.resolve_path(settings.database_path))
 
 
-class MorningPipeline:
-    """Orchestrates diverse Threads youth content creation, private Telegram approval, and Threads publishing."""
+class ThreadsPipeline:
+    """Orchestrates diverse Threads youth content creation, private Telegram remote, and Threads publishing."""
 
     def __init__(self, settings: AppSettings | None = None) -> None:
         self.settings = settings or AppSettings()
@@ -81,7 +87,7 @@ class MorningPipeline:
         logger.info("=== Threads Pipeline Start (%s | topic=%s | dry_run=%s) ===", run_date, topic or "auto", dry_run)
 
         news_items = self.scout.scout_news(offline_llm=offline_llm, topic=topic)
-        deals = self.scout.scout_deals()
+        deals = self.scout.scout_deals(topic=topic)
         logger.info("Agent 1 Scout picked %d stories and %d deals.", len(news_items), len(deals))
 
         pack = self.editor.create_content_pack(
@@ -99,8 +105,6 @@ class MorningPipeline:
         draft = self.storage.save_draft(
             run_date=run_date,
             content_pack=pack,
-            email_html="",
-            card_path="",
             news_ids=[n.item_id for n in news_items],
             deal_ids=[d.product_id for d in deals],
         )
@@ -110,21 +114,6 @@ class MorningPipeline:
             logger.info("Sent Draft #%d to Telegram Admin for approval.", draft.id)
 
         return draft
-
-    def run_morning(
-        self,
-        *,
-        dry_run: bool = False,
-        offline_llm: bool = False,
-        send_to_admin: bool = True,
-        topic: str | None = None,
-    ) -> DraftRecord:
-        return self.run_post(
-            dry_run=dry_run,
-            offline_llm=offline_llm,
-            send_to_admin=send_to_admin,
-            topic=topic,
-        )
 
     def rerender_draft_assets(self, draft: DraftRecord) -> None:
         out_dir: Path = self.settings.resolve_path(self.settings.output_dir) / draft.run_date
@@ -157,6 +146,8 @@ class MorningPipeline:
                 product_id=sp.product_id,
                 source="curated",
                 title=sp.title,
+                sale_price=_parse_vnd_display(sp.sale_price_display),
+                original_price=_parse_vnd_display(sp.original_price_display),
                 discount_pct=sp.discount_pct,
                 voucher_note=sp.review_note,
                 affiliate_url=sp.affiliate_url,
@@ -181,4 +172,39 @@ class MorningPipeline:
         draft = self.storage.get_draft(draft_id)
         if not draft:
             raise ValueError(f"Không tìm thấy Draft #{draft_id}")
-        return self.publisher.publish_targets(draft, ["threads"])
+        resolved = "threads_clean" if target == "threads_clean" else "threads"
+        return self.publisher.publish_targets(draft, [resolved])
+
+    def refresh_threads_token(self, *, notify_telegram: bool = True) -> dict[str, object]:
+        """Auto-refresh the 60-day Threads long-lived token and store it in shared DB runtime_config."""
+        stored = self.storage.get_runtime_config("threads_access_token")
+        current_token = (stored[0] if stored and stored[0].strip() else self.settings.threads_access_token).strip()
+        if not current_token:
+            raise RuntimeError("Không tìm thấy THREADS_ACCESS_TOKEN trong DB hay .env.")
+
+        try:
+            new_token, expires_in = ThreadsPublisher.refresh_long_lived_token(current_token)
+            expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+            expires_iso = expires_at.isoformat()
+            self.storage.set_runtime_config("threads_access_token", new_token, expires_at=expires_iso)
+            self.publisher.threads.access_token = new_token
+            days_left = round(expires_in / 86400)
+            msg = (
+                f"Đã tự động gia hạn <b>Threads Access Token</b> thành công (+{days_left} ngày).\n"
+                f"Hạn mới: <code>{expires_at.strftime('%d/%m/%Y')}</code> (đã lưu vào Supabase dùng chung cho Bot &amp; Actions)."
+            )
+            if notify_telegram and self.approval_bot.is_configured:
+                self.approval_bot.notify_admin(msg)
+            return {"refreshed": True, "expires_at": expires_iso, "expires_in": expires_in}
+        except Exception as exc:
+            err_text = str(exc)
+            if notify_telegram and self.approval_bot.is_configured:
+                self.approval_bot.notify_admin(
+                    f"<b>Cảnh báo gia hạn Threads Token</b>\nChi tiết: <code>{err_text[:400]}</code>\n"
+                    "<i>(Lưu ý: Token mới tạo dưới 24h chưa thể gia hạn; nếu sắp hết hạn 60 ngày hãy kiểm tra lại trên Meta Developers.)</i>"
+                )
+            return {"refreshed": False, "error": err_text}
+
+
+# Backwards-compatible alias
+MorningPipeline = ThreadsPipeline

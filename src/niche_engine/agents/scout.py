@@ -1,10 +1,10 @@
-"""Agent 1 (Scout): Collects, deduplicates, checks real price drops, and ranks items."""
+"""Agent 1 (Scout): Collects, deduplicates, topic-matches deals, checks real price drops, and ranks items."""
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, Field
@@ -20,6 +20,16 @@ from niche_engine.storage import EngineStorage
 
 logger = logging.getLogger(__name__)
 
+# Topic-to-deal keyword boosting so Editor always gets topic-relevant deals (e.g. Klook/Trip for du-lich)
+TOPIC_DEAL_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "du-lich": ("du lịch", "klook", "trip", "vé máy bay", "khách sạn", "sim", "esim", "sạc dự phòng", "balo", "bình giữ nhiệt"),
+    "cong-so": ("excel", "power bi", "gitiho", "elsa", "tiếng anh", "bàn phím", "chuột", "công sở", "văn phòng", "kỹ năng", "khóa học", "khăn giấy"),
+    "cong-nghe": ("cellphones", "sạc", "bàn phím", "chuột", "tai nghe", "cáp", "điện thoại", "laptop", "ai", "elsa", "gitiho"),
+    "doi-song": ("khăn giấy", "gia dụng", "tiện ích", "bình giữ nhiệt", "sạc dự phòng", "topgia", "top gia"),
+    "gioi-tre": ("tai nghe", "sạc dự phòng", "bàn phím", "klook", "elsa", "khăn giấy", "tiktok"),
+    "giai-tri": ("klook", "vé", "tai nghe", "sạc dự phòng", "trip", "khăn giấy"),
+}
+
 
 class RankedNewsPick(BaseModel):
     item_id: str
@@ -32,7 +42,7 @@ class NewsRankingResponse(BaseModel):
 
 
 class ScoutAgent:
-    """Agent 1: Scouts fresh niche news & verified deals, using Light LLM for cheap ranking."""
+    """Agent 1: Scouts fresh niche news & verified topic-matched deals using Light LLM ranking."""
 
     def __init__(
         self,
@@ -52,7 +62,7 @@ class ScoutAgent:
         )
 
     def scout_news(self, *, offline_llm: bool = False, topic: str | None = None) -> list[NewsItem]:
-        raw_items: list[NewsItem] = []
+        fetched_all: list[NewsItem] = []
         seen_batch: set[str] = set()
         topic_clean = (topic or "").strip().lower()
 
@@ -65,20 +75,32 @@ class ScoutAgent:
             if matched_feeds:
                 feeds = matched_feeds
 
-        for feed in feeds:
-            fetched = fetch_rss_feed(
-                feed,
-                max_age_hours=self.niche.news.max_age_hours,
-                max_items=self.niche.news.max_items_to_fetch_per_feed,
-            )
-            for item in fetched:
-                if item.item_id in seen_batch:
-                    continue
-                if self.storage.is_news_published(item.item_id):
-                    continue
-                seen_batch.add(item.item_id)
-                item.score = self._heuristic_news_score(item)
-                raw_items.append(item)
+        with httpx.Client(timeout=15.0, follow_redirects=True) as http:
+            for feed in feeds:
+                fetched = fetch_rss_feed(
+                    feed,
+                    max_age_hours=self.niche.news.max_age_hours,
+                    max_items=self.niche.news.max_items_to_fetch_per_feed,
+                    client=http,
+                )
+                for item in fetched:
+                    if item.item_id in seen_batch:
+                        continue
+                    seen_batch.add(item.item_id)
+                    fetched_all.append(item)
+
+        if not fetched_all:
+            logger.warning("ScoutAgent found 0 RSS news items.")
+            return []
+
+        # Single batch DB query instead of N separate HTTP/SQL roundtrips
+        unpublished_ids = self.storage.filter_unpublished_news_ids([it.item_id for it in fetched_all])
+        raw_items: list[NewsItem] = []
+        for item in fetched_all:
+            if item.item_id not in unpublished_ids:
+                continue
+            item.score = self._heuristic_news_score(item)
+            raw_items.append(item)
 
         if not raw_items:
             logger.warning("ScoutAgent found 0 fresh unpublished news items.")
@@ -86,7 +108,6 @@ class ScoutAgent:
 
         self.storage.record_seen_news(raw_items)
 
-        # Keep diverse top candidate pool across categories before calling Gemini HIGH ranking
         raw_items.sort(key=lambda x: x.score, reverse=True)
         candidates = raw_items[: max(16, self.niche.news.target_digest_count * 5)]
         target_n = self.niche.news.target_digest_count
@@ -159,15 +180,17 @@ class ScoutAgent:
 
         return picked
 
-    def scout_deals(self) -> list[DealItem]:
+    def scout_deals(self, *, topic: str | None = None) -> list[DealItem]:
         raw_deals: list[DealItem] = []
         cfg = self.niche.deals
+        topic_clean = (topic or "").strip().lower()
 
         if self.shopee.is_configured:
             raw_deals.extend(
                 self.shopee.search_hot_deals(cfg.search_keywords, limit_per_keyword=4)
             )
-        if self.accesstrade.is_configured:
+        # Only query AccessTrade Datafeeds/Offers when domains are explicitly enabled
+        if self.accesstrade.is_configured and cfg.accesstrade_domains:
             raw_deals.extend(
                 self.accesstrade.fetch_datafeed_products(
                     domains=cfg.accesstrade_domains,
@@ -181,10 +204,9 @@ class ScoutAgent:
                     self.accesstrade.fetch_hot_offers(cfg.search_keywords, limit=50)
                 )
 
-        # Always include cloud/DB custom deals (added via Telegram /adddeal — TikTok Shop, Shopee, Lazada, SaaS...)
+        # Always include cloud/DB curated deals (TikTok Shop, Shopee, Klook, Trip.com, GITIHO, ELSA, CellphoneS...)
         raw_deals.extend(self.storage.list_curated_deals())
 
-        # Also load real hand-picked deals from local curated_deals.json (skip /demo- placeholders when live APIs exist)
         has_live_api = self.shopee.is_configured or self.accesstrade.is_configured
         local_path: Path = self.settings.resolve_path(cfg.local_deals_path)
         local_deals = load_local_deals(local_path)
@@ -215,42 +237,52 @@ class ScoutAgent:
             if deal.sold_count > 0 and deal.sold_count < cfg.min_sold:
                 continue
 
-            deal.score = self._score_deal(deal) + (8.0 if is_curated else 0.0)
+            topic_bonus = self._topic_relevance_bonus(deal, topic_clean)
+            deal.score = round(self._score_deal(deal) + (8.0 if is_curated else 0.0) + topic_bonus, 2)
             filtered.append(deal)
 
         filtered.sort(key=lambda d: d.score, reverse=True)
 
-        # Verify target product URLs actually respond HTTP 200 before picking final deals
         if cfg.verify_live_urls and has_live_api:
             verified: list[DealItem] = []
-            for deal in filtered:
-                if self._is_target_url_live(deal.affiliate_url):
-                    verified.append(deal)
-                else:
-                    logger.info("Skipping dead/unavailable deal URL: %s", deal.title[:60])
-                if len(verified) >= cfg.target_deal_count:
-                    break
+            with httpx.Client(timeout=12.0, follow_redirects=True) as http:
+                for deal in filtered:
+                    if self._is_target_url_live(deal.affiliate_url, client=http):
+                        verified.append(deal)
+                    else:
+                        logger.info("Skipping dead/unavailable deal URL: %s", deal.title[:60])
+                    if len(verified) >= cfg.target_deal_count:
+                        break
             return verified
 
         return filtered[: cfg.target_deal_count]
 
     @staticmethod
-    def _is_target_url_live(affiliate_url: str) -> bool:
+    def _topic_relevance_bonus(deal: DealItem, topic: str) -> float:
+        if not topic:
+            return 0.0
+        keywords = TOPIC_DEAL_KEYWORDS.get(topic)
+        if not keywords:
+            return 0.0
+        haystack = f"{deal.title} {deal.shop_name} {deal.category} {deal.voucher_note}".lower()
+        hits = sum(1 for kw in keywords if kw in haystack)
+        return min(30.0, hits * 15.0)
+
+    @staticmethod
+    def _is_target_url_live(affiliate_url: str, *, client: httpx.Client | None = None) -> bool:
         """Verify the ACTUAL affiliate redirect URL resolves cleanly to a live merchant page."""
         if "/demo-" in affiliate_url:
             return False
+        own = client is None
+        http = client or httpx.Client(timeout=12.0, follow_redirects=True)
         try:
-            resp = httpx.get(
+            resp = http.get(
                 affiliate_url,
-                follow_redirects=True,
-                timeout=12.0,
                 headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
             )
             final_host = urlparse(str(resp.url)).netloc.lower()
-            # AccessTrade go.isclix.com returns an error page on its own host when a campaign isn't approved
             if "isclix.com" in final_host:
                 return False
-            # TikTok Shop / Lazada / some SaaS firewalls return 403 to non-browser clients even for valid live pages
             if resp.status_code == 403 and any(
                 dom in final_host for dom in ("tiktok.com", "lazada.vn", "shopee.vn")
             ):
@@ -263,6 +295,9 @@ class ScoutAgent:
             return True
         except Exception:
             return False
+        finally:
+            if own:
+                http.close()
 
     @staticmethod
     def _score_deal(deal: DealItem) -> float:

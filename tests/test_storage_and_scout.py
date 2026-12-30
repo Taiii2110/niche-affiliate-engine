@@ -91,6 +91,53 @@ def test_deal_cooldown_and_scoring(tmp_path: Path) -> None:
     assert scout.scout_deals() == []
 
 
+def test_scout_deals_boosts_topic_matching_deals(tmp_path: Path) -> None:
+    deals_json = tmp_path / "deals.json"
+    deals_json.write_text(
+        """
+        [
+          {
+            "product_id": "office-1",
+            "source": "curated_accesstrade",
+            "title": "Khóa học Excel & Power BI GITIHO",
+            "sale_price": 0,
+            "discount_pct": 45,
+            "rating": 4.9,
+            "sold_count": 3000,
+            "shop_name": "GITIHO",
+            "is_mall": true,
+            "affiliate_url": "https://shorten.asia/gitiho1"
+          },
+          {
+            "product_id": "travel-1",
+            "source": "curated_accesstrade",
+            "title": "Đặt SIM du lịch và vé tham quan trên Klook",
+            "sale_price": 0,
+            "discount_pct": 15,
+            "rating": 4.8,
+            "sold_count": 500,
+            "shop_name": "Klook",
+            "is_mall": true,
+            "affiliate_url": "https://shorten.asia/klook1"
+          }
+        ]
+        """,
+        encoding="utf-8",
+    )
+    storage = EngineStorage(tmp_path / "test.db")
+    settings = AppSettings(_env_file=None, database_path=str(tmp_path / "test.db"))
+    niche = NicheConfig(
+        persona=PersonaConfig(tone="Tự nhiên", audience="Giới trẻ VN"),
+        deals={"local_deals_path": str(deals_json), "target_deal_count": 1},
+    )
+    scout = ScoutAgent(settings, niche, storage, GeminiRouter(api_key=""))
+    picked_travel = scout.scout_deals(topic="du-lich")
+    assert [d.product_id for d in picked_travel] == ["travel-1"]
+
+    picked_office = scout.scout_deals(topic="cong-so")
+    assert [d.product_id for d in picked_office] == ["office-1"]
+
+
 def test_scout_uses_light_llm_router_when_enabled(tmp_path: Path, monkeypatch) -> None:
     storage = EngineStorage(tmp_path / "test.db")
     settings = AppSettings(_env_file=None, database_path=str(tmp_path / "test.db"))

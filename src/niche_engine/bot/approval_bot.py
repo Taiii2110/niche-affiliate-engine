@@ -164,8 +164,12 @@ class TelegramApprovalBot:
         return {
             "inline_keyboard": [
                 [
-                    {"text": "Đăng lên Threads", "callback_data": f"pub:threads:{draft_id}"},
+                    {"text": "Đăng Threads + Reply", "callback_data": f"pub:threads:{draft_id}"},
+                    {"text": "Đăng bài sạch (0 link)", "callback_data": f"pub:threads_clean:{draft_id}"},
+                ],
+                [
                     {"text": "Viết lại góc khác", "callback_data": f"regen_threads:{draft_id}"},
+                    {"text": "Bỏ qua", "callback_data": f"reject:{draft_id}"},
                 ],
                 [
                     {"text": "Sửa Threads Main", "callback_data": f"edit:threads_main_post:{draft_id}"},
@@ -173,7 +177,6 @@ class TelegramApprovalBot:
                 ],
                 [
                     {"text": "Menu chính", "callback_data": "cmd:menu"},
-                    {"text": "Bỏ qua", "callback_data": f"reject:{draft_id}"},
                 ],
             ]
         }
@@ -455,6 +458,7 @@ class TelegramApprovalBot:
             return
 
         if action == "pub" and len(parts) == 3:
+            pub_target = "threads_clean" if parts[1] == "threads_clean" else "threads"
             draft_id = int(parts[2])
             self._clear_interactive_state()
             draft = self.storage.get_draft(draft_id)
@@ -462,8 +466,9 @@ class TelegramApprovalBot:
                 self._answer_cb(http, cb_id, "Không tìm thấy draft.")
                 return
 
-            self._answer_cb(http, cb_id, f"Đang đăng Draft #{draft_id} lên Threads...")
-            results = self.publisher.publish_targets(draft, ["threads"])
+            mode_label = "bài sạch (0 link)" if pub_target == "threads_clean" else "Threads + Reply"
+            self._answer_cb(http, cb_id, f"Đang đăng Draft #{draft_id} ({mode_label})...")
+            results = self.publisher.publish_targets(draft, [pub_target])
 
             lines = [f"<b>Kết quả đăng Draft #{draft_id}:</b>"]
             for r in results:
@@ -554,14 +559,33 @@ class TelegramApprovalBot:
         if re.fullmatch(r"https?://\S+", text):
             self._inspect_and_preview_deal_url(http, text)
 
+    def notify_admin(self, html_text: str, client: httpx.Client | None = None) -> None:
+        if not self.is_configured:
+            return
+        own = client is None
+        http = client or httpx.Client(timeout=self.timeout)
+        try:
+            self._send_admin_text(http, html_text)
+        finally:
+            if own:
+                http.close()
+
     def _trigger_post_run(self, http: httpx.Client, topic: str | None = None) -> None:
         if not self.on_trigger_post:
             self._send_admin_text(http, "Chức năng /run chưa được gắn callback.")
             return
         topic_msg = f" chủ đề <b>{html.escape(TOPIC_LABELS.get(topic, topic))}</b>" if topic else " đa chủ đề"
         self._send_admin_text(http, f"Đang săn xu hướng{topic_msg}, lọc deal phù hợp và soạn bài Threads...")
-        draft = self.on_trigger_post(topic)
-        self.send_draft_for_approval(draft, client=http)
+        try:
+            draft = self.on_trigger_post(topic)
+            self.send_draft_for_approval(draft, client=http)
+        except Exception as exc:
+            logger.exception("Post generation failed for topic=%s", topic)
+            self._send_admin_text(
+                http,
+                f"<b>Không tạo được bản nháp</b>: <code>{html.escape(str(exc)[:400])}</code>\n"
+                "Hãy thử lại sau ít phút hoặc chọn chủ đề khác từ <code>/menu</code>.",
+            )
 
     def _send_latest_draft(self, http: httpx.Client) -> None:
         draft = self.storage.get_latest_draft()

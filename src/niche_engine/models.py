@@ -131,8 +131,6 @@ class DraftRecord(BaseModel):
     run_date: str
     status: Literal["pending", "approved", "published", "rejected"] = "pending"
     content_pack: ContentPack
-    email_html: str = ""
-    card_path: str = ""
     news_ids: list[str] = Field(default_factory=list)
     deal_ids: list[str] = Field(default_factory=list)
     admin_message_id: int | None = None

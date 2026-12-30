@@ -1,4 +1,4 @@
-"""Supabase (PostgREST HTTPS) shared cloud storage backend matching EngineStorage API."""
+"""Supabase (PostgREST HTTPS) shared cloud storage with persistent HTTP pooling & batch queries."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from niche_engine.storage import utc_now_iso
 
 
 class SupabaseStorage:
-    """Drop-in cloud database backend using Supabase PostgREST (works over HTTPS everywhere)."""
+    """Drop-in cloud database backend using Supabase PostgREST with connection reuse."""
 
     def __init__(
         self,
@@ -25,14 +25,21 @@ class SupabaseStorage:
         self.base_url = supabase_url.strip().rstrip("/") + "/rest/v1"
         self.api_key = service_role_key.strip()
         self.timeout = timeout
-        self._injected_client = client
+        self._owns_client = client is None
+        self._http = client or httpx.Client(timeout=self.timeout)
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._http.close()
 
     def _headers(self, prefer: str | None = None) -> dict[str, str]:
         headers = {
             "apikey": self.api_key,
-            "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
+        # Modern sb_secret_* keys authenticate via `apikey` only; legacy JWT keys also use Bearer.
+        if not self.api_key.startswith("sb_"):
+            headers["Authorization"] = f"Bearer {self.api_key}"
         if prefer:
             headers["Prefer"] = prefer
         return headers
@@ -46,21 +53,15 @@ class SupabaseStorage:
         json_body: Any = None,
         prefer: str | None = None,
     ) -> httpx.Response:
-        own = self._injected_client is None
-        http = self._injected_client or httpx.Client(timeout=self.timeout)
-        try:
-            resp = http.request(
-                method,
-                f"{self.base_url}/{table}",
-                params=params,
-                json=json_body,
-                headers=self._headers(prefer),
-            )
-            resp.raise_for_status()
-            return resp
-        finally:
-            if own:
-                http.close()
+        resp = self._http.request(
+            method,
+            f"{self.base_url}/{table}",
+            params=params,
+            json=json_body,
+            headers=self._headers(prefer),
+        )
+        resp.raise_for_status()
+        return resp
 
     def _count(self, table: str, filters: dict[str, str] | None = None) -> int:
         params = {"select": "*", **(filters or {})}
@@ -82,6 +83,24 @@ class SupabaseStorage:
         )
         rows = resp.json() or []
         return bool(rows and rows[0].get("status") == "published")
+
+    def filter_unpublished_news_ids(self, item_ids: list[str]) -> set[str]:
+        """Check dozens of news IDs in ONE PostgREST query instead of N separate HTTP calls."""
+        if not item_ids:
+            return set()
+        unique_ids = list(dict.fromkeys(item_ids))
+        in_list = ",".join(unique_ids)
+        resp = self._request(
+            "GET",
+            "seen_news",
+            params={
+                "select": "item_id",
+                "status": "eq.published",
+                "item_id": f"in.({in_list})",
+            },
+        )
+        published = {str(r["item_id"]) for r in (resp.json() or [])}
+        return {iid for iid in unique_ids if iid not in published}
 
     def record_seen_news(self, items: list[NewsItem]) -> None:
         if not items:
@@ -109,15 +128,14 @@ class SupabaseStorage:
     def mark_news_published(self, item_ids: list[str]) -> None:
         if not item_ids:
             return
-        now = utc_now_iso()
-        for item_id in item_ids:
-            self._request(
-                "PATCH",
-                "seen_news",
-                params={"item_id": f"eq.{item_id}"},
-                json_body={"status": "published", "published_at": now},
-                prefer="return=minimal",
-            )
+        in_list = ",".join(dict.fromkeys(item_ids))
+        self._request(
+            "PATCH",
+            "seen_news",
+            params={"item_id": f"in.({in_list})"},
+            json_body={"status": "published", "published_at": utc_now_iso()},
+            prefer="return=minimal",
+        )
 
     # --- Price history & fake-discount detection ---
 
@@ -205,8 +223,6 @@ class SupabaseStorage:
         self,
         run_date: str,
         content_pack: ContentPack,
-        email_html: str,
-        card_path: str,
         news_ids: list[str],
         deal_ids: list[str],
     ) -> DraftRecord:
@@ -218,8 +234,6 @@ class SupabaseStorage:
                 "run_date": run_date,
                 "status": "pending",
                 "content_json": content_pack.model_dump(mode="json"),
-                "email_html": email_html,
-                "card_path": card_path,
                 "news_ids_json": news_ids,
                 "deal_ids_json": deal_ids,
                 "published_targets_json": [],
@@ -262,23 +276,15 @@ class SupabaseStorage:
         self,
         draft_id: int,
         content_pack: ContentPack,
-        *,
-        email_html: str | None = None,
-        card_path: str | None = None,
     ) -> DraftRecord | None:
-        patch: dict[str, Any] = {
-            "content_json": content_pack.model_dump(mode="json"),
-            "updated_at": utc_now_iso(),
-        }
-        if email_html is not None:
-            patch["email_html"] = email_html
-        if card_path is not None:
-            patch["card_path"] = card_path
         resp = self._request(
             "PATCH",
             "drafts",
             params={"id": f"eq.{draft_id}"},
-            json_body=patch,
+            json_body={
+                "content_json": content_pack.model_dump(mode="json"),
+                "updated_at": utc_now_iso(),
+            },
             prefer="return=representation",
         )
         rows = resp.json() or []
@@ -332,31 +338,7 @@ class SupabaseStorage:
             prefer="return=minimal",
         )
 
-    # --- Subscribers ---
-
-    def add_subscriber(self, email: str, name: str = "") -> None:
-        self._request(
-            "POST",
-            "subscribers",
-            params={"on_conflict": "email"},
-            json_body={
-                "email": email.strip().lower(),
-                "name": name.strip(),
-                "active": True,
-                "subscribed_at": utc_now_iso(),
-            },
-            prefer="resolution=merge-duplicates,return=minimal",
-        )
-
-    def list_active_subscribers(self) -> list[dict[str, str]]:
-        resp = self._request(
-            "GET",
-            "subscribers",
-            params={"select": "email,name", "active": "eq.true", "order": "subscribed_at.asc"},
-        )
-        return [{"email": r["email"], "name": r.get("name") or ""} for r in (resp.json() or [])]
-
-    # --- Multi-platform custom deals (TikTok Shop, Shopee, Lazada, Tiki, SaaS, ...) ---
+    # --- Multi-platform custom deals ---
 
     def add_curated_deal(self, deal: DealItem) -> None:
         self._request(
@@ -412,39 +394,66 @@ class SupabaseStorage:
         )
         return bool(resp.json())
 
+    # --- Runtime config / auto-refreshed tokens ---
+
+    def get_runtime_config(self, key: str) -> tuple[str, str | None] | None:
+        resp = self._request(
+            "GET",
+            "runtime_config",
+            params={"select": "value,expires_at", "key": f"eq.{key}", "limit": "1"},
+        )
+        rows = resp.json() or []
+        if not rows:
+            return None
+        return str(rows[0]["value"]), (str(rows[0]["expires_at"]) if rows[0].get("expires_at") else None)
+
+    def set_runtime_config(self, key: str, value: str, expires_at: str | None = None) -> None:
+        self._request(
+            "POST",
+            "runtime_config",
+            params={"on_conflict": "key"},
+            json_body={
+                "key": key,
+                "value": value,
+                "expires_at": expires_at,
+                "updated_at": utc_now_iso(),
+            },
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+
     def get_stats(self) -> dict[str, Any]:
         return {
             "seen_news": self._count("seen_news"),
             "published_news": self._count("seen_news", {"status": "eq.published"}),
             "tracked_price_points": self._count("price_history"),
             "published_deals": self._count("published_deals"),
+            "curated_deals_active": self._count("curated_deals", {"active": "eq.true"}),
             "drafts_total": self._count("drafts"),
             "drafts_pending": self._count("drafts", {"status": "eq.pending"}),
-            "active_subscribers": self._count("subscribers", {"active": "eq.true"}),
             "publish_success": self._count("publish_logs", {"success": "eq.true"}),
         }
 
     @staticmethod
     def _row_to_draft(row: dict[str, Any]) -> DraftRecord:
-        raw_content = row["content_json"]
-        pack = (
-            ContentPack.model_validate_json(raw_content)
-            if isinstance(raw_content, str)
-            else ContentPack.model_validate(raw_content)
+        content_raw = row["content_json"]
+        content_pack = (
+            ContentPack.model_validate_json(content_raw)
+            if isinstance(content_raw, str)
+            else ContentPack.model_validate(content_raw)
         )
         news_ids = row.get("news_ids_json") or []
         deal_ids = row.get("deal_ids_json") or []
-        targets = row.get("published_targets_json") or []
+        pub_targets = row.get("published_targets_json") or []
         return DraftRecord(
             id=int(row["id"]),
             run_date=str(row["run_date"]),
-            status=row["status"],
-            content_pack=pack,
-            email_html=str(row["email_html"]),
-            card_path=str(row.get("card_path") or ""),
+            status=str(row["status"]),  # type: ignore[arg-type]
+            content_pack=content_pack,
             news_ids=json.loads(news_ids) if isinstance(news_ids, str) else list(news_ids),
             deal_ids=json.loads(deal_ids) if isinstance(deal_ids, str) else list(deal_ids),
             admin_message_id=row.get("admin_message_id"),
-            published_targets=json.loads(targets) if isinstance(targets, str) else list(targets),
+            published_targets=(
+                json.loads(pub_targets) if isinstance(pub_targets, str) else list(pub_targets)
+            ),
             created_at=str(row.get("created_at") or ""),
         )

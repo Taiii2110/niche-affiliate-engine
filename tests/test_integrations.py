@@ -130,3 +130,32 @@ def test_threads_two_step_publish_attaches_reply() -> None:
         assert create_route.call_count == 2
         second_body = create_route.calls[1].request.content.decode("utf-8")
         assert "reply_to_id=post_main_1" in second_body
+
+
+def test_threads_clean_organic_publish_skips_reply_and_token_refresh() -> None:
+    pub = ThreadsPublisher(user_id="u123", access_token="tok-old")
+    draft = _sample_draft()
+
+    with respx.mock:
+        create_route = respx.post("https://graph.threads.net/v1.0/u123/threads").mock(
+            return_value=httpx.Response(200, json={"id": "creation_clean"})
+        )
+        respx.post("https://graph.threads.net/v1.0/u123/threads_publish").mock(
+            return_value=httpx.Response(200, json={"id": "post_clean_1"})
+        )
+        respx.get("https://graph.threads.net/refresh_access_token").mock(
+            return_value=httpx.Response(
+                200,
+                json={"access_token": "tok-new-60d", "token_type": "bearer", "expires_in": 5184000},
+            )
+        )
+
+        res = pub.publish(draft, include_reply=False, reply_delay_seconds=0, poll_interval_seconds=0)
+        assert res.success is True
+        assert res.target == "threads_clean"
+        assert res.external_id == "post_clean_1"
+        assert create_route.call_count == 1
+
+        new_tok, exp = ThreadsPublisher.refresh_long_lived_token("tok-old")
+        assert new_tok == "tok-new-60d"
+        assert exp == 5184000

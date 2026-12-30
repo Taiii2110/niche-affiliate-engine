@@ -7,7 +7,7 @@ import respx
 
 from niche_engine.config import AppSettings
 from niche_engine.integrations.link_inspector import inspect_affiliate_link
-from niche_engine.pipeline import MorningPipeline
+from niche_engine.pipeline import ThreadsPipeline
 
 
 def test_link_inspector_extracts_jsonld_title_price_and_preserves_affiliate_url() -> None:
@@ -57,7 +57,7 @@ def test_telegram_menu_and_one_link_adddeal_workflow(tmp_path: Path, monkeypatch
         telegram_bot_token="botXYZ",
         telegram_admin_chat_id="99999",
     )
-    pipeline = MorningPipeline(settings=settings)
+    pipeline = ThreadsPipeline(settings=settings)
 
     short_url = "https://vt.tiktok.com/ZSMtest999/"
     with respx.mock:

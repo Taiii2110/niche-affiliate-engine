@@ -38,14 +38,14 @@ class NewsConfig(BaseModel):
 
 
 class DealsConfig(BaseModel):
-    target_deal_count: int = 4
+    target_deal_count: int = 8
     min_discount_pct: int = 15
     min_rating: float = 4.5
     min_sold: int = 20
     deal_cooldown_days: int = 7
     verify_live_urls: bool = True
     search_keywords: list[str] = Field(default_factory=list)
-    accesstrade_domains: list[str] = Field(default_factory=lambda: ["shopee.vn", "lazada.vn", "tiki.vn"])
+    accesstrade_domains: list[str] = Field(default_factory=list)
     accesstrade_categories: list[str] = Field(default_factory=lambda: ["electronic_accessories"])
     local_deals_path: str = "data/curated_deals.json"
     deal_rss_feeds: list[RSSFeedConfig] = Field(default_factory=list)

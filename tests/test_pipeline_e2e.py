@@ -7,10 +7,10 @@ import respx
 
 from niche_engine.config import AppSettings
 from niche_engine.models import NewsItem
-from niche_engine.pipeline import MorningPipeline
+from niche_engine.pipeline import ThreadsPipeline, _parse_vnd_display
 
 
-def test_end_to_end_morning_pipeline_and_approval_bot(tmp_path: Path, monkeypatch) -> None:
+def test_end_to_end_threads_pipeline_and_approval_bot(tmp_path: Path, monkeypatch) -> None:
     repo_root = Path(__file__).resolve().parents[1]
     monkeypatch.chdir(repo_root)
 
@@ -41,12 +41,11 @@ def test_end_to_end_morning_pipeline_and_approval_bot(tmp_path: Path, monkeypatc
         threads_user_id="u123",
         threads_access_token="tok-xyz",
     )
-    pipeline = MorningPipeline(settings=settings)
-    draft = pipeline.run_morning(dry_run=True, offline_llm=True)
+    pipeline = ThreadsPipeline(settings=settings)
+    draft = pipeline.run_post(dry_run=True, offline_llm=True)
 
     assert draft.id == 1
     assert draft.status == "pending"
-    assert draft.card_path == ""
 
     out_dir = tmp_path / "output" / draft.run_date
     assert not (out_dir / "newsletter_preview.html").exists()
@@ -133,8 +132,8 @@ def test_telegram_manual_edit_flow_and_validation(tmp_path: Path, monkeypatch) -
         telegram_bot_token="botXYZ",
         telegram_admin_chat_id="99999",
     )
-    pipeline = MorningPipeline(settings=settings)
-    draft = pipeline.run_morning(dry_run=True, offline_llm=True)
+    pipeline = ThreadsPipeline(settings=settings)
+    draft = pipeline.run_post(dry_run=True, offline_llm=True)
 
     with respx.mock:
         respx.post("https://api.telegram.org/botbotXYZ/answerCallbackQuery").mock(
@@ -207,5 +206,13 @@ def test_telegram_manual_edit_flow_and_validation(tmp_path: Path, monkeypatch) -
                 {"chat": {"id": 99999}, "text": f"/deldeal {saved_deals[0].product_id}"},
             )
             assert pipeline.storage.list_curated_deals() == []
+
+            # 6. _trigger_post_run catches exceptions and sends error message to admin cleanly
+            pipeline.approval_bot.on_trigger_post = lambda _t: (_ for _ in ()).throw(RuntimeError("Gemini 503"))
+            pipeline.approval_bot._handle_message(http, {"chat": {"id": 99999}, "text": "/run du-lich"})
+
+    # 7. Price display parser preserves real VND amounts during rewrite
+    assert _parse_vnd_display("149.000đ") == 149000
+    assert _parse_vnd_display("Xem ưu đãi") == 0
 
 

@@ -6,7 +6,7 @@ import argparse
 import logging
 import sys
 
-from niche_engine.pipeline import MorningPipeline
+from niche_engine.pipeline import ThreadsPipeline
 
 
 def _configure_stdio() -> None:
@@ -21,23 +21,30 @@ def _configure_stdio() -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="niche-engine",
-        description="Multi-Agent Threads Youth Content & Affiliate Engine (Gemini 4 Helium + Supabase + Telegram Remote)",
+        description="Multi-Agent Threads Youth Content & Affiliate Engine (Gemini 4 Helium + Supabase)",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Bật log chi tiết")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    for cmd_name in ("run-post", "run-morning"):
-        p_run = sub.add_parser(cmd_name, help="Chạy Agent 1 (Scout) + Agent 2 (Editor) tạo bài Threads")
-        p_run.add_argument("--topic", default=None, help="Chọn chủ đề (gioi-tre, doi-song, cong-so, du-lich, giai-tri, cong-nghe)")
-        p_run.add_argument("--dry-run", action="store_true", help="Chỉ xuất file preview local, không gửi Telegram")
-        p_run.add_argument("--offline", action="store_true", help="Không gọi Gemini API, dùng mẫu offline để test")
-        p_run.add_argument("--no-telegram", action="store_true", help="Không đẩy bản nháp về Telegram Admin")
+    p_run = sub.add_parser("run-post", help="Chạy Agent 1 (Scout) + Agent 2 (Editor) tạo bài Threads")
+    p_run.add_argument("--topic", default=None, help="Chọn chủ đề (gioi-tre, doi-song, cong-so, du-lich, giai-tri, cong-nghe)")
+    p_run.add_argument("--dry-run", action="store_true", help="Chỉ xuất file preview local, không gửi Telegram")
+    p_run.add_argument("--offline", action="store_true", help="Không gọi Gemini API, dùng mẫu offline để test")
+    p_run.add_argument("--no-telegram", action="store_true", help="Không đẩy bản nháp về Telegram Admin")
 
     p_pub = sub.add_parser("publish", help="Xuất bản một Draft đã tạo lên Threads")
     p_pub.add_argument("draft_id", type=int, help="ID của draft trong DB")
-    p_pub.add_argument("--target", choices=["threads", "all"], default="threads", help="Kênh xuất bản")
+    p_pub.add_argument(
+        "--target",
+        choices=["threads", "threads_clean"],
+        default="threads",
+        help="threads (bài chính + reply link) hoặc threads_clean (chỉ bài sạch 0 link)",
+    )
 
-    sub.add_parser("serve-bot", help="Chạy Telegram Bot điều khiển (menu lệnh, thêm link deal, duyệt & sửa bài)")
+    p_ref = sub.add_parser("refresh-threads-token", help="Tự động gia hạn Threads Access Token 60 ngày và lưu DB")
+    p_ref.add_argument("--no-telegram", action="store_true", help="Không gửi thông báo kết quả về Telegram")
+
+    sub.add_parser("serve-bot", help="Chạy Telegram Bot polling cục bộ (dự phòng khi không dùng Webhook Cloud)")
     sub.add_parser("stats", help="Xem thống kê bài viết, deal & lịch sử đăng")
     sub.add_parser("check-config", help="Kiểm tra trạng thái kết nối API trong .env và niche.yaml")
     return parser
@@ -54,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         datefmt="%H:%M:%S",
     )
 
-    pipeline = MorningPipeline()
+    pipeline = ThreadsPipeline()
 
     if args.command == "check-config":
         s = pipeline.settings
@@ -103,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f" {mark} {name:<26} -> {detail}")
         return 0
 
-    if args.command in ("run-post", "run-morning"):
+    if args.command == "run-post":
         draft = pipeline.run_post(
             dry_run=args.dry_run,
             offline_llm=args.offline,
@@ -124,6 +131,14 @@ def main(argv: list[str] | None = None) -> int:
             mark = "[OK]" if r.success else "[FAIL]"
             print(f"{mark} [{r.target}] {r.detail}")
         return 0 if all(r.success for r in results) else 1
+
+    if args.command == "refresh-threads-token":
+        result = pipeline.refresh_threads_token(notify_telegram=not args.no_telegram)
+        if result.get("refreshed"):
+            print(f"[OK] Đã gia hạn Threads Access Token -> hạn mới: {result['expires_at']}")
+            return 0
+        print(f"[WARN] Chưa gia hạn được Threads Token: {result.get('error')}")
+        return 1
 
     if args.command == "serve-bot":
         pipeline.approval_bot.serve_polling()

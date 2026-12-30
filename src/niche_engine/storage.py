@@ -1,4 +1,4 @@
-"""SQLite state store for deduplication, price history, drafts, and subscribers."""
+"""SQLite state store for news deduplication, price history, drafts, curated deals, and runtime tokens."""
 
 from __future__ import annotations
 
@@ -64,21 +64,12 @@ class EngineStorage:
                     run_date TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending',
                     content_json TEXT NOT NULL,
-                    email_html TEXT NOT NULL,
-                    card_path TEXT NOT NULL DEFAULT '',
                     news_ids_json TEXT NOT NULL DEFAULT '[]',
                     deal_ids_json TEXT NOT NULL DEFAULT '[]',
                     admin_message_id INTEGER,
                     published_targets_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS subscribers (
-                    email TEXT PRIMARY KEY,
-                    name TEXT NOT NULL DEFAULT '',
-                    active INTEGER NOT NULL DEFAULT 1,
-                    subscribed_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS publish_logs (
@@ -104,6 +95,13 @@ class EngineStorage:
                     active INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS runtime_config (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    expires_at TEXT,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -116,6 +114,18 @@ class EngineStorage:
                 (item_id,),
             ).fetchone()
             return bool(row and row["status"] == "published")
+
+    def filter_unpublished_news_ids(self, item_ids: list[str]) -> set[str]:
+        if not item_ids:
+            return set()
+        placeholders = ",".join("?" for _ in item_ids)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT item_id FROM seen_news WHERE status = 'published' AND item_id IN ({placeholders})",
+                tuple(item_ids),
+            ).fetchall()
+        published = {str(r["item_id"]) for r in rows}
+        return {iid for iid in item_ids if iid not in published}
 
     def record_seen_news(self, items: list[NewsItem]) -> None:
         now = utc_now_iso()
@@ -174,7 +184,6 @@ class EngineStorage:
             if median_price > 0
             else deal.discount_pct
         )
-        # Flag fake discount if seller claims >=25% off yet sale price is >5% higher than prior lowest price
         is_fake_risk = bool(deal.discount_pct >= 25 and deal.sale_price > int(min_past * 1.05))
         return real_discount_pct, is_fake_risk
 
@@ -210,8 +219,6 @@ class EngineStorage:
         self,
         run_date: str,
         content_pack: ContentPack,
-        email_html: str,
-        card_path: str,
         news_ids: list[str],
         deal_ids: list[str],
     ) -> DraftRecord:
@@ -220,17 +227,15 @@ class EngineStorage:
             cur = conn.execute(
                 """
                 INSERT INTO drafts (
-                    run_date, status, content_json, email_html, card_path,
+                    run_date, status, content_json,
                     news_ids_json, deal_ids_json, published_targets_json,
                     created_at, updated_at
                 )
-                VALUES (?, 'pending', ?, ?, ?, ?, ?, '[]', ?, ?)
+                VALUES (?, 'pending', ?, ?, ?, '[]', ?, ?)
                 """,
                 (
                     run_date,
                     content_pack.model_dump_json(),
-                    email_html,
-                    card_path,
                     json.dumps(news_ids),
                     json.dumps(deal_ids),
                     now,
@@ -263,23 +268,18 @@ class EngineStorage:
         self,
         draft_id: int,
         content_pack: ContentPack,
-        *,
-        email_html: str | None = None,
-        card_path: str | None = None,
     ) -> DraftRecord | None:
         draft = self.get_draft(draft_id)
         if not draft:
             return None
-        new_html = email_html if email_html is not None else draft.email_html
-        new_card = card_path if card_path is not None else draft.card_path
         with self._connect() as conn:
             conn.execute(
                 """
                 UPDATE drafts
-                SET content_json = ?, email_html = ?, card_path = ?, updated_at = ?
+                SET content_json = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (content_pack.model_dump_json(), new_html, new_card, utc_now_iso(), draft_id),
+                (content_pack.model_dump_json(), utc_now_iso(), draft_id),
             )
         return self.get_draft(draft_id)
 
@@ -323,27 +323,7 @@ class EngineStorage:
                 (draft_id, target, external_id, 1 if success else 0, detail, utc_now_iso()),
             )
 
-    # --- Subscribers ---
-
-    def add_subscriber(self, email: str, name: str = "") -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO subscribers (email, name, active, subscribed_at)
-                VALUES (?, ?, 1, ?)
-                ON CONFLICT(email) DO UPDATE SET active = 1, name = excluded.name
-                """,
-                (email.strip().lower(), name.strip(), utc_now_iso()),
-            )
-
-    def list_active_subscribers(self) -> list[dict[str, str]]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT email, name FROM subscribers WHERE active = 1 ORDER BY subscribed_at ASC"
-            ).fetchall()
-            return [{"email": r["email"], "name": r["name"]} for r in rows]
-
-    # --- Multi-platform custom deals (TikTok Shop, Shopee, Lazada, Tiki, SaaS, ...) ---
+    # --- Multi-platform custom deals ---
 
     def add_curated_deal(self, deal: DealItem) -> None:
         with self._connect() as conn:
@@ -409,6 +389,32 @@ class EngineStorage:
             )
             return cur.rowcount > 0
 
+    # --- Runtime config / auto-refreshed tokens ---
+
+    def get_runtime_config(self, key: str) -> tuple[str, str | None] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value, expires_at FROM runtime_config WHERE key = ?",
+                (key,),
+            ).fetchone()
+            if not row:
+                return None
+            return str(row["value"]), (str(row["expires_at"]) if row["expires_at"] else None)
+
+    def set_runtime_config(self, key: str, value: str, expires_at: str | None = None) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO runtime_config (key, value, expires_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    expires_at = excluded.expires_at,
+                    updated_at = excluded.updated_at
+                """,
+                (key, value, expires_at, utc_now_iso()),
+            )
+
     def get_stats(self) -> dict[str, Any]:
         with self._connect() as conn:
             return {
@@ -418,12 +424,12 @@ class EngineStorage:
                 ).fetchone()[0],
                 "tracked_price_points": conn.execute("SELECT COUNT(*) FROM price_history").fetchone()[0],
                 "published_deals": conn.execute("SELECT COUNT(*) FROM published_deals").fetchone()[0],
+                "curated_deals_active": conn.execute(
+                    "SELECT COUNT(*) FROM curated_deals WHERE active = 1"
+                ).fetchone()[0],
                 "drafts_total": conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0],
                 "drafts_pending": conn.execute(
                     "SELECT COUNT(*) FROM drafts WHERE status = 'pending'"
-                ).fetchone()[0],
-                "active_subscribers": conn.execute(
-                    "SELECT COUNT(*) FROM subscribers WHERE active = 1"
                 ).fetchone()[0],
                 "publish_success": conn.execute(
                     "SELECT COUNT(*) FROM publish_logs WHERE success = 1"
@@ -434,14 +440,12 @@ class EngineStorage:
     def _row_to_draft(row: sqlite3.Row) -> DraftRecord:
         return DraftRecord(
             id=int(row["id"]),
-            run_date=row["run_date"],
-            status=row["status"],
+            run_date=str(row["run_date"]),
+            status=str(row["status"]),  # type: ignore[arg-type]
             content_pack=ContentPack.model_validate_json(row["content_json"]),
-            email_html=row["email_html"],
-            card_path=row["card_path"],
-            news_ids=json.loads(row["news_ids_json"]),
-            deal_ids=json.loads(row["deal_ids_json"]),
+            news_ids=json.loads(row["news_ids_json"] or "[]"),
+            deal_ids=json.loads(row["deal_ids_json"] or "[]"),
             admin_message_id=row["admin_message_id"],
-            published_targets=json.loads(row["published_targets_json"]),
-            created_at=row["created_at"],
+            published_targets=json.loads(row["published_targets_json"] or "[]"),
+            created_at=str(row["created_at"]),
         )

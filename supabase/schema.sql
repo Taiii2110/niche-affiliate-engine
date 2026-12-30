@@ -1,5 +1,5 @@
--- Supabase Postgres schema for Niche Affiliate & Morning Newsletter Engine
--- Applied via migration: init_niche_engine_schema
+-- Supabase Postgres schema for Nhịp Trẻ Threads Affiliate Engine (v0.4.0)
+-- Backend-only tables accessed via Supabase secret key (sb_secret_...); anon/authenticated revoked & RLS enabled.
 
 CREATE TABLE IF NOT EXISTS public.seen_news (
     item_id TEXT PRIMARY KEY,
@@ -36,8 +36,6 @@ CREATE TABLE IF NOT EXISTS public.drafts (
     run_date TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
     content_json JSONB NOT NULL,
-    email_html TEXT NOT NULL,
-    card_path TEXT NOT NULL DEFAULT '',
     news_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     deal_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     admin_message_id BIGINT,
@@ -47,13 +45,6 @@ CREATE TABLE IF NOT EXISTS public.drafts (
 );
 CREATE INDEX IF NOT EXISTS idx_drafts_status_id
     ON public.drafts (status, id DESC);
-
-CREATE TABLE IF NOT EXISTS public.subscribers (
-    email TEXT PRIMARY KEY,
-    name TEXT NOT NULL DEFAULT '',
-    active BOOLEAN NOT NULL DEFAULT TRUE,
-    subscribed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
 
 CREATE TABLE IF NOT EXISTS public.publish_logs (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -83,12 +74,35 @@ CREATE TABLE IF NOT EXISTS public.curated_deals (
 CREATE INDEX IF NOT EXISTS idx_curated_deals_active
     ON public.curated_deals (active, created_at DESC);
 
--- Row Level Security enabled on all exposed public tables.
--- Backend uses secret/service_role key (bypasses RLS); anon/authenticated remain locked down.
+CREATE TABLE IF NOT EXISTS public.bot_state (
+    chat_id TEXT PRIMARY KEY,
+    state_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.runtime_config (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    expires_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 ALTER TABLE public.seen_news ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.price_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.published_deals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.drafts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.subscribers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.publish_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.curated_deals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bot_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.runtime_config ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE
+    public.seen_news,
+    public.price_history,
+    public.published_deals,
+    public.drafts,
+    public.publish_logs,
+    public.curated_deals,
+    public.bot_state,
+    public.runtime_config
+FROM anon, authenticated;

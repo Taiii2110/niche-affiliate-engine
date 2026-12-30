@@ -1,0 +1,30 @@
+name: Auto-Refresh Threads Access Token (60-Day Rotation)
+
+on:
+  schedule:
+    # Chạy ngày 1 và ngày 20 hằng tháng lúc 02:00 UTC (09:00 sáng VN) — luôn nằm trong cửa sổ 24h..60 ngày
+    - cron: "0 2 1,20 * *"
+  workflow_dispatch:
+
+jobs:
+  refresh-threads-token:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync Python environment
+        run: uv sync
+
+      - name: Refresh Threads Long-Lived Token & Save to Supabase
+        env:
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: uv run niche-engine refresh-threads-token
