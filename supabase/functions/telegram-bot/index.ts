@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
-// 24/7 Cloud Telegram Control Bot for Nhịp Trẻ Threads Affiliate Engine (v0.4.0)
+// 24/7 Cloud Telegram Control Bot for Nhịp Trẻ Threads Affiliate Engine (v0.5.0)
 // Deployed with verify_jwt = false; authenticated via Telegram X-Telegram-Bot-Api-Secret-Token + TELEGRAM_ADMIN_CHAT_ID.
 
 interface RuntimeConfig {
@@ -109,22 +109,48 @@ const TOPIC_DEAL_KEYWORDS: Record<string, string[]> = {
 
 const THREADS_VIRAL_ANGLES = [
   {
-    name: "Góc Xu hướng giới trẻ / Giải trí / Cảnh báo thực tế",
-    guide: "Bắt đúng chuyện đang khiến giới trẻ Việt bàn tán (đời sống, giải trí, mạng xã hội, lừa đảo, đi chơi). Mở bằng 1-2 câu đời thường cực tự nhiên như đang tám chuyện thật trên Threads, nêu 1 góc nhìn bất ngờ hoặc sự thật ít ai để ý, kết bằng câu hỏi mở khiến người đọc muốn nhảy vào kể trải nghiệm của chính họ.",
+    name: "Kiểu 1: Thắc mắc cộc lốc kiểu 'Ủa...' / 'Có một chuyện chưa hiểu lắm...'",
+    guide: "Nhảy thẳng vào 1 chuyện vô lý hoặc trớ trêu từ tin gốc. Viết cực gọn 1-2 câu (70-180 ký tự), giọng như đang hỏi thiệt bạn bè ('Ủa...', 'có một chuyện mình chưa hiểu lắm là...'). Không rào trước đón sau, bỏ dấu chấm cuối hoặc chốt nhẹ bằng ':))' hay 'nhỉ'.",
   },
   {
-    name: "Góc Công sở, Đi làm & Tiền bạc của người trẻ",
-    guide: "Đánh thẳng vào tâm lý dân văn phòng trẻ, sinh viên mới ra trường hoặc freelancer (áp lực lương thưởng, kỹ năng mới, AI hỗ trợ công việc, cân bằng cuộc sống). Giọng thẳng thắn, thực tế như đồng nghiệp chia sẻ thật, kết bằng câu hỏi mở tạo tranh luận tự nhiên.",
+    name: "Kiểu 2: Kể 1 cảnh nhỏ đời thường 2-3 dòng cụt, nói xong là dừng",
+    guide: "Chuyển ý từ tin gốc thành 1 tình huống cá nhân rất cụ thể (gắn con số, thời điểm, chi tiết đời thật). Viết 2-3 dòng ngắn, mỗi dòng 1 ý cụt như gõ vội trên điện thoại (80-200 ký tự). Nói xong ý là DỪNG NGAY — cấm kết kiểu 'Mọi người thấy sao?'.",
   },
   {
-    name: "Góc Đời sống & Tiêu dùng tỉnh táo (Đối lập)",
-    guide: "Dùng cấu trúc đối lập sắc gọn kiểu 'Trên mạng nói: ... / Thực tế: ...' hoặc 'Tưởng đáng tiền vs Đáng tiền thật' (chỉ dùng chữ thuần và dấu gạch ngang '-', TUYỆT ĐỐI KHÔNG dùng icon). Giúp người trẻ nhìn tỉnh táo chuyện mua sắm, du lịch, học tập hay công nghệ, kết bằng 1 câu hỏi gọn.",
+    name: "Kiểu 3: Than nhẹ / cảm thán tự nhiên kiểu nhắn tin",
+    guide: "Bắt đúng cảm xúc thật khi đọc tin gốc (ngán, bất ngờ, buồn cười, thấy mình trong đó). Có thể viết thường chữ đầu, xưng 'mình'/'tui', chêm 1-2 từ đệm tự nhiên ('kiểu', 'cơ mà', 'thật sự', 'á', 'chứ'). Độ dài 90-210 ký tự, không chấm câu cứng ở cuối.",
   },
   {
-    name: "Góc Tình huống đời thường + Ngân sách thật",
-    guide: "Đi từ 1 tình huống nhỏ ai cũng từng gặp (đi làm, đi du lịch, sống một mình, tự học, chăm sóc góc sinh hoạt). Giọng gần gũi, chân thật, không rao giảng, không liệt kê thông số kỹ thuật, kết bằng câu hỏi xin góc nhìn cộng đồng Threads.",
+    name: "Kiểu 4: Hỏi kinh nghiệm thật / Nhờ cộng đồng Threads",
+    guide: "Đặt 1 câu hỏi rất đời, rất cụ thể liên quan tới chuyện trong tin. Nêu hoàn cảnh bản thân trước rồi mới hỏi nhẹ ('mng cho mình hỏi thật...', 'ai từng gặp cảnh này chưa...'). Độ dài 100-220 ký tự.",
+  },
+  {
+    name: "Kiểu 5: Nhận xét thẳng tưng 1-2 câu sắc gọn",
+    guide: "Tóm đúng 1 sự thật gai góc hoặc nghịch lý từ tin gốc bằng 1-2 câu nói thẳng không vòng vo (70-170 ký tự). Không giảng đạo, không tổng kết, không cấu trúc 'A thì... còn B thì...'.",
+  },
+  {
+    name: "Kiểu 6: Kể trải nghiệm 'ước gì biết sớm' / bóc sự thật ngắn",
+    guide: "Đi từ góc nhìn người đã va phải hoặc vừa nhận ra 1 điều hay ho/cần né từ tin gốc (120-260 ký tự), giọng như nhắc bạn thân, có chi tiết cụ thể (giá tiền, thời gian, lỗi hay gặp).",
   },
 ];
+
+const REAL_THREADS_FEWSHOTS =
+  "MẪU VĂN THẬT TRÊN THREADS VN (học nhịp câu ngắn & đời, KHÔNG copy nội dung):\n" +
+  "- Ủa, nghỉ phép năm là quyền lợi của nhân viên mà sao mỗi lần xin nghỉ lại phải nghĩ ra một lý do đủ thuyết phục vậy :))\n" +
+  "- có một cái văn hoá công sở tui chưa hiểu lắm là sao người nghỉ việc lại phải khao cả phòng\n" +
+  "  cuối tháng này last day, mấy chị đã gửi menu trà sữa rồi trong khi tháng sau chính thức hết lương, cứu với\n" +
+  "- Mùng 1/1 người ta chúc nhau năm mới vui vẻ\n" +
+  "  Kế toán chúc nhà cung cấp nhớ cập nhật VAT từ 8% lên 10%, đừng bắt nhau điều chỉnh hóa đơn đầu năm =))\n" +
+  "- mọi người từng mua món đồ nào dưới 500k mà dùng xong thấy đỡ cực hẳn ra, tiếc vì không chịu mua sớm hơn không\n" +
+  "- (Reply gắn link kiểu người thật): tiện ai hay đi làm xa cần sạc dự phòng thì đợt rồi tui múc con GOOJODOQ 20.000mAh này săn mã còn 149k, sạc nhanh ổn mỗi tội cầm hơi nặng tay xíu, link shop Mall đây nha https://s.shopee.vn/...\n";
+
+const ANTI_AI_SLOP_RULES =
+  "QUY TẮC CHỐNG VĂN MẪU AI:\n" +
+  "1. ĐỘ DÀI CHUẨN NGƯỜI THẬT: threads_main_post chỉ **70-220 ký tự** (tối đa 280 ký tự, 1-3 câu ngắn). Càng dài càng lộ mùi AI.\n" +
+  "2. CẤM TUYỆT ĐỐI TỪ NGỮ AI: 'tâm lý người trẻ', 'xu hướng hiện nay', 'nhiều người trẻ hiện nay', 'trải nghiệm thực tế', 'người tiêu dùng tỉnh táo', 'cân bằng cuộc sống', 'góc nhìn đa chiều', 'đáng chú ý', 'tối ưu hóa', 'ngân sách cá nhân', 'không chỉ... mà còn...', 'tuy nhiên', 'bên cạnh đó', 'trên mạng nói / thực tế', 'sản phẩm chất lượng', 'ưu đãi hấp dẫn', 'giá cực hời'.\n" +
+  "3. CẤM KẾT BÀI GIÁO KHOA: KHÔNG ép hỏi 'Mọi người thấy sao?', 'Bạn nghĩ sao?', 'Còn bạn thì sao?'. Nói xong ý là dừng ngay.\n" +
+  "4. DẤU CÂU TỰ NHIÊN: KHÔNG dùng gạch ngang dài (—), chấm phẩy (;). 90% bài thật KHÔNG chấm câu cuối bài. TUYỆT ĐỐI 0 emoji/icon Unicode.\n" +
+  "5. REPLY GẮN LINK (90-240 ký tự): viết như tự comment bổ sung thật lòng (1-2 câu + giá thật nếu có + 1 điểm lấn cấn nhỏ kiểu 'mỗi tội...'/'cơ mà...' + Affiliate URL nguyên văn).\n";
 
 const EDITABLE_FIELDS = {
   threads_main_post: {
@@ -259,6 +285,8 @@ function unescapeHtml(s: string): string {
 function stripEmojis(text: string): string {
   return (text ?? "")
     .replace(EMOJI_RE, "")
+    .replaceAll("—", " - ")
+    .replaceAll("–", "-")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/^[ \t]+/gm, "")
     .replace(/\n{3,}/g, "\n\n")
@@ -808,24 +836,25 @@ async function generateCloudDraft(cfg: RuntimeConfig, topic: string | null): Pro
     .join("\n");
 
   const systemInstruction =
-    "Bạn là người sáng tạo nội dung cho giới trẻ Việt Nam trên Threads (@hoanghieu7074).\n" +
-    "QUY TẮC BẮT BUỘC:\n" +
-    "1. Viết tiếng Việt tự nhiên như người trẻ thật đang chia sẻ trên Threads, tuyệt đối không bịa giá/thông số/link. TUYỆT ĐỐI KHÔNG dùng bất kỳ emoji hay icon nào.\n" +
-    "2. Mọi URL phải giữ nguyên chính xác từ dữ liệu đầu vào.\n" +
-    "3. KHÔNG viết kiểu bản tin báo chí, KHÔNG nhắc Telegram hay kênh khác.\n" +
-    `4. threads_main_post (<= 420 ký tự, công thức [${angle.name}]): ${angle.guide} TUYỆT ĐỐI CẤM nhắc deal/link hay câu 'mình để ... ở bên dưới', 'link dưới bình luận'; KHÔNG chèn http/https.\n` +
-    "5. threads_reply_post (<= 450 ký tự — chống mùi seeding): CHỌN ĐÚNG 1 deal KHỚP NGỮ CẢNH NHẤT với bài chính từ KHO DEAL, chuyển mạch tự nhiên, nêu rõ giá thực trả + ít nhất 1 điểm trừ thật hoặc ai KHÔNG nên mua + Affiliate URL chính xác.\n" +
+    "Bạn là một người Việt trẻ bình thường (~24-27 tuổi) đang tự gõ bài trên tài khoản Threads cá nhân (@hoanghieu7074), KHÔNG phải copywriter hay AI.\n" +
+    REAL_THREADS_FEWSHOTS +
+    ANTI_AI_SLOP_RULES +
+    "YÊU CẦU KỸ THUẬT:\n" +
+    "1. Tuyệt đối không bịa giá/thông số/URL. Mọi URL phải giữ nguyên chính xác từ dữ liệu đầu vào.\n" +
+    "2. KHÔNG viết kiểu tóm tắt tin báo, KHÔNG nhắc Telegram hay kênh khác.\n" +
+    `3. threads_main_post (70-220 ký tự, tối đa 280 ký tự, áp dụng [${angle.name}]): ${angle.guide} TUYỆT ĐỐI CẤM nhắc deal/link hay câu 'mình để ... ở bên dưới', 'link dưới bình luận'; KHÔNG chèn http/https.\n` +
+    "4. threads_reply_post (90-240 ký tự, tối đa 300 ký tự): chọn đúng 1 deal KHỚP NGỮ CẢNH NHẤT từ KHO DEAL, viết cực tự nhiên như tự bình luận bổ sung + giá thật (nếu có) + 1 điểm lấn cấn nhỏ thật lòng + Affiliate URL nguyên văn.\n" +
     'Trả đúng JSON schema: {"topic_tag":"...","post_title":"...","source_stories":[{"title":"...","url":"...","summary":"...","angle_note":"..."}],"deal_spotlights":[{"product_id":"...","title":"...","sale_price_display":"...","original_price_display":"","discount_pct":0,"review_note":"...","affiliate_url":"..."}],"threads_main_post":"...","threads_reply_post":"..."}';
 
   const rawPack = await geminiJson<ContentPack>(cfg.gemini_api_key, {
     thinkingLevel: "MEDIUM",
-    temperature: 0.55,
+    temperature: 0.72,
     systemInstruction,
     prompt:
       `Ngày: ${dateLabel}\n` +
       (topicClean ? `Chủ đề ưu tiên lần này: ${topicClean}.\n` : "") +
-      `\n=== NGUỒN CHỦ ĐỀ / TIN TỨC ===\n${newsBlock || "(Không có tin mới)"}\n\n` +
-      `=== KHO DEAL ĐA NỀN TẢNG (chọn 1 món khớp chủ đề nhất) ===\n${dealsBlock || "(Không có deal)"}`,
+      `\n=== GỢI Ý CHỦ ĐỀ TỪ TIN TỨC HÔM NAY (chỉ lấy 1 ý hay nhất để chém tự nhiên, đừng tóm tắt báo) ===\n${newsBlock || "(Không có tin mới)"}\n\n` +
+      `=== KHO DEAL ĐA NỀN TẢNG (chọn 1 món khớp mạch chuyện nhất) ===\n${dealsBlock || "(Không có deal)"}`,
   });
 
   const cleanPack = enforceGuardrails(rawPack, pickedNews, deals);
@@ -1225,13 +1254,15 @@ async function regenerateDraft(cfg: RuntimeConfig, draftId: number, state: BotSt
 
   const rewritten = await geminiJson<{ threads_main_post: string; threads_reply_post: string }>(cfg.gemini_api_key, {
     thinkingLevel: "MEDIUM",
-    temperature: 0.78,
+    temperature: 0.82,
     systemInstruction:
-      `Bạn là người sáng tạo nội dung trẻ trung trên Threads Việt Nam (@hoanghieu7074).\n` +
-      `CÔNG THỨC ÁP DỤNG — [${angle.name}]: ${angle.guide}\n` +
-      "YÊU CẦU: 0 emoji/icon, threads_main_post <= 420 ký tự không link & không câu 'mình để bên dưới'; threads_reply_post <= 450 ký tự chuyển mạch tự nhiên sang deal kèm giá thực trả + điểm trừ thật + link chính xác.\n" +
+      "Bạn là người Việt trẻ (~25 tuổi) đang tự gõ bài trên Threads (@hoanghieu7074), KHÔNG phải AI.\n" +
+      REAL_THREADS_FEWSHOTS +
+      ANTI_AI_SLOP_RULES +
+      `KIỂU VIẾT LẦN NÀY — [${angle.name}]: ${angle.guide}\n` +
+      "YÊU CẦU: threads_main_post 70-220 ký tự (tối đa 280), ngắn & đời hơn bản cũ rõ rệt, 0 icon, 0 link, 0 câu 'mình để bên dưới'; threads_reply_post 90-240 ký tự tự bình luận bổ sung tự nhiên kèm giá thật + 1 lưu ý nhỏ + link chính xác.\n" +
       'Trả JSON: {"threads_main_post":"...","threads_reply_post":"..."}',
-    prompt: `Bản cũ (đổi góc mới hoàn toàn):\n${pack.threads_main_post}\n\nTin gốc:\n${newsCtx || pack.post_title}\n\nDeal:\n${dealsCtx}`,
+    prompt: `Bản cũ (hơi dài/mùi AI, hãy viết lại ngắn và giống người thật gõ tay hơn hẳn):\n${pack.threads_main_post}\n\nChủ đề gốc:\n${newsCtx || pack.post_title}\n\nDeal:\n${dealsCtx}`,
   });
 
   const enforced = enforceGuardrails(
@@ -1684,7 +1715,7 @@ async function processUpdate(update: Record<string, unknown>, cfg: RuntimeConfig
 
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === "GET") {
-    return Response.json({ ok: true, service: "nhip-tre-threads-telegram-bot", version: "0.4.0" });
+    return Response.json({ ok: true, service: "nhip-tre-threads-telegram-bot", version: "0.5.0" });
   }
   if (req.method !== "POST") {
     return Response.json({ error: "Method not allowed" }, { status: 405 });

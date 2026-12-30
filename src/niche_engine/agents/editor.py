@@ -1,4 +1,4 @@
-"""Agent 2 (Editor): Crafts viral Threads (main + natural affiliate reply) posts for VN youth."""
+"""Agent 2 (Editor): Crafts authentic, human-sounding VN Threads posts calibrated from 213 real Threads posts."""
 
 from __future__ import annotations
 
@@ -29,54 +29,109 @@ EMOJI_RE = re.compile(
     flags=re.UNICODE,
 )
 THREADS_BAIT_LINE_RE = re.compile(
-    r"(?:mình|em|tôi|ad)\s+(?:để|ghim|gắn|đặt)[^\n]*(?:bên dưới|dưới bình luận|dưới comment|phần bình luận)[^\n]*|"
+    r"(?:mình|em|tôi|tui|ad)\s+(?:để|ghim|gắn|đặt)[^\n]*(?:bên dưới|dưới bình luận|dưới comment|phần bình luận)[^\n]*|"
     r"link[^\n]*(?:bên dưới|dưới bình luận|dưới comment|phần bình luận)[^\n]*",
     re.IGNORECASE,
 )
 
-# 4 công thức viral đa chủ đề chuẩn nhịp giới trẻ Việt Nam trên Threads
+# 6 công thức viết văn tự nhiên rút trực tiếp từ dữ liệu 213 bài Threads VN thật (median 95 ký tự, 77% < 200 ký tự, 91.5% không chấm cuối bài)
 THREADS_VIRAL_ANGLES: list[dict[str, str]] = [
     {
-        "id": "gioi_tre_trend",
-        "name": "Góc Xu hướng giới trẻ / Giải trí / Cảnh báo thực tế",
+        "id": "thac_mac_nguoc_doi",
+        "name": "Kiểu 1: Thắc mắc cộc lốc kiểu 'Ủa...' / 'Có một chuyện chưa hiểu lắm...'",
         "guide": (
-            "Bắt đúng chuyện đang khiến giới trẻ Việt bàn tán (đời sống, giải trí, mạng xã hội, lừa đảo, đi chơi). "
-            "Mở bằng 1–2 câu đời thường cực tự nhiên như đang tám chuyện thật trên Threads, nêu 1 góc nhìn bất ngờ hoặc sự thật ít ai để ý, "
-            "kết bằng câu hỏi mở khiến người đọc muốn nhảy vào kể trải nghiệm của chính họ."
+            "Nhảy thẳng vào 1 chuyện vô lý hoặc trớ trêu trong đời sống/công sở/xã hội từ tin gốc. "
+            "Viết cực gọn 1-2 câu (70-180 ký tự), giọng như đang hỏi thiệt bạn bè ('Ủa...', 'có một chuyện mình chưa hiểu lắm là...'). "
+            "Không rào trước đón sau, không giải thích dài dòng, có thể bỏ dấu chấm cuối hoặc chốt nhẹ bằng ':))' hay 'nhỉ'."
         ),
     },
     {
-        "id": "cong_so_ky_nang",
-        "name": "Góc Công sở, Đi làm & Tiền bạc của người trẻ",
+        "id": "ke_chuyen_ngan_doi_thuong",
+        "name": "Kiểu 2: Kể 1 cảnh nhỏ đời thường 2-3 dòng cụt, nói xong là dừng",
         "guide": (
-            "Đánh thẳng vào tâm lý dân văn phòng trẻ, sinh viên mới ra trường hoặc freelancer "
-            "(áp lực lương thưởng, kỹ năng mới, AI hỗ trợ công việc, cân bằng cuộc sống). "
-            "Giọng thẳng thắn, thực tế như đồng nghiệp chia sẻ thật, kết bằng câu hỏi mở tạo tranh luận tự nhiên."
+            "Chuyển ý từ tin gốc thành 1 tình huống cá nhân rất cụ thể (gắn con số, thời điểm, hoặc 1 chi tiết đời thật). "
+            "Viết 2-3 dòng ngắn, mỗi dòng 1 ý cụt như người thật gõ vội trên điện thoại (80-200 ký tự). "
+            "Nói xong ý chính hoặc tự cà khịa nhẹ 1 câu rồi DỪNG NGAY — tuyệt đối không viết câu kết kiểu 'Mọi người thấy sao?'."
         ),
     },
     {
-        "id": "doi_song_tieu_dung",
-        "name": "Góc Đời sống & Tiêu dùng tỉnh táo (Đối lập)",
+        "id": "than_tho_dong_cam",
+        "name": "Kiểu 3: Than nhẹ / cảm thán tự nhiên kiểu nhắn tin",
         "guide": (
-            "Dùng cấu trúc đối lập sắc gọn kiểu 'Trên mạng nói: ... / Thực tế: ...' hoặc 'Tưởng đáng tiền vs Đáng tiền thật' "
-            "(chỉ dùng chữ thuần và dấu gạch ngang '-', TUYỆT ĐỐI KHÔNG dùng icon). "
-            "Giúp người trẻ nhìn tỉnh táo chuyện mua sắm, du lịch, học tập hay công nghệ, kết bằng 1 câu hỏi gọn."
+            "Bắt đúng cảm xúc thật khi đọc tin gốc (ngán, bất ngờ, buồn cười, thấy mình trong đó). "
+            "Cho phép viết thường chữ đầu nếu hợp giọng tâm sự, dùng xưng hô 'mình' hoặc 'tui', chêm 1-2 từ đệm tự nhiên ('kiểu', 'cơ mà', 'thật sự', 'á', 'chứ'). "
+            "Độ dài 90-210 ký tự, không chấm câu cứng ở cuối."
         ),
     },
     {
-        "id": "tinh_huong_thuc_te",
-        "name": "Góc Tình huống đời thường + Ngân sách thật",
+        "id": "xin_kinh_nghiem_that",
+        "name": "Kiểu 4: Hỏi kinh nghiệm thật / Nhờ cộng đồng Threads",
         "guide": (
-            "Đi từ 1 tình huống nhỏ ai cũng từng gặp (đi làm, đi du lịch, sống một mình, tự học, chăm sóc góc sinh hoạt). "
-            "Giọng gần gũi, chân thật, không rao giảng, không liệt kê thông số kỹ thuật, kết bằng câu hỏi xin góc nhìn cộng đồng Threads."
+            "Đặt 1 câu hỏi rất đời, rất cụ thể liên quan tới chuyện trong tin (chi tiêu, đi chơi, đi làm, học kỹ năng, tránh bẫy lừa đảo). "
+            "Nêu rõ hoàn cảnh của bản thân trước rồi mới hỏi nhẹ ('mng cho mình hỏi thật...', 'ai từng gặp cảnh này chưa...'). "
+            "Độ dài 100-220 ký tự, giọng thật như cần lời khuyên chứ không phải câu hỏi khảo sát."
+        ),
+    },
+    {
+        "id": "nhan_xet_thang_1_cu",
+        "name": "Kiểu 5: Nhận xét thẳng tưng 1-2 câu sắc gọn",
+        "guide": (
+            "Tóm đúng 1 sự thật gai góc hoặc nghịch lý từ tin gốc bằng 1-2 câu nói thẳng không vòng vo (70-170 ký tự). "
+            "Không giảng đạo, không tổng kết, không dùng cấu trúc 'A thì... còn B thì...' kiểu văn mẫu."
+        ),
+    },
+    {
+        "id": "canh_bao_review_thuc_te",
+        "name": "Kiểu 6: Kể trải nghiệm 'ước gì biết sớm' / bóc sự thật ngắn",
+        "guide": (
+            "Đi từ góc nhìn người đã va phải hoặc vừa mới nhận ra 1 điều hay ho/cần né từ tin gốc (120-260 ký tự). "
+            "Gạch tối đa 2 ý thật ngắn hoặc viết 2 đoạn 1-2 câu, giọng như nhắc bạn thân, có chi tiết cụ thể (giá tiền, thời gian, lỗi hay gặp)."
         ),
     },
 ]
 
+# Các mẫu văn thật (đã bỏ emoji) học từ 213 bài Threads VN tương tác cao để neo văn phong cho Gemini
+REAL_THREADS_STYLE_FEWSHOTS = """
+MẪU VĂN THẬT TRÊN THREADS VIỆT NAM (học nhịp câu, độ ngắn và cách nói, KHÔNG copy nội dung):
+- Mẫu 1 (công sở, 6.4K likes):
+  Ủa, nghỉ phép năm là quyền lợi của nhân viên mà sao mỗi lần xin nghỉ lại phải nghĩ ra một lý do đủ thuyết phục vậy :))
+- Mẫu 2 (đời sống, 2.6K likes):
+  có một cái văn hoá công sở tui chưa hiểu lắm là sao người nghỉ việc lại phải khao cả phòng
+  cuối tháng này last day, mấy chị đã gửi menu trà sữa rồi trong khi tháng sau chính thức hết lương, cứu với
+- Mẫu 3 (bắt trend ngắn, 558 replies):
+  Mùng 1/1 người ta chúc nhau năm mới vui vẻ
+  Kế toán chúc nhà cung cấp nhớ cập nhật VAT từ 8% lên 10%, đừng bắt nhau điều chỉnh hóa đơn đầu năm =))
+- Mẫu 4 (nhận xét dịch vụ kèm chê nhẹ, 1.4K likes):
+  Ra nhà in thì 350đ tờ A4, giá bên này mắc hơn chút nhưng bù lại gửi file online họ in xong giao tận nơi đỡ mất công chạy đi chạy lại
+- Mẫu 5 (hỏi cộng đồng thật):
+  mọi người từng mua món đồ nào dưới 500k mà dùng xong thấy đỡ cực hẳn ra, tiếc vì không chịu mua sớm hơn không
+- Mẫu 6 (reply gắn link kiểu người thật, KHÔNG mùi seeding):
+  tiện ai hay đi làm xa cần sạc dự phòng thì đợt rồi tui múc con GOOJODOQ 20.000mAh này săn mã còn 149k, sạc nhanh ổn mỗi tội cầm hơi nặng tay xíu, link shop Mall đây nha https://s.shopee.vn/...
+"""
+
+ANTI_AI_SLOP_RULES = """
+QUY TẮC CHỐNG VĂN MẪU AI (BẮT BUỘC TUÂN THỦ):
+1. ĐỘ DÀI CHUẨN NGƯỜI THẬT: threads_main_post lý tưởng chỉ từ **70 đến 220 ký tự** (tối đa tuyệt đối 280 ký tự — chỉ 1 đến 3 câu ngắn). Viết càng dài càng lộ mùi AI.
+2. CẤM TUYỆT ĐỐI CÁC TỪ/CỤM TỪ VĂN MẪU AI SAU:
+   "tâm lý người trẻ", "xu hướng hiện nay", "nhiều người trẻ hiện nay", "trải nghiệm thực tế", "người tiêu dùng tỉnh táo",
+   "tiêu dùng thông minh", "cân bằng cuộc sống", "góc nhìn đa chiều", "đáng chú ý", "tối ưu hóa", "ngân sách cá nhân",
+   "không chỉ... mà còn...", "tuy nhiên", "bên cạnh đó", "trong thời đại", "thực tế lại khác hẳn", "trên mạng nói / thực tế",
+   "sản phẩm chất lượng", "ưu đãi hấp dẫn", "giá cực hời", "đáng đồng tiền bát gạo", "chân ái không thể bỏ qua".
+3. CẤM KẾT BÀI GIÁO KHOA: KHÔNG ép đặt câu hỏi kiểu "Mọi người thấy sao?", "Bạn nghĩ sao về điều này?", "Còn bạn thì sao?", "Mọi người thường xử lý kiểu nào?" ở cuối bài. Nói xong ý là dừng ngay.
+4. DẤU CÂU TỰ NHIÊN:
+   - KHÔNG dùng dấu gạch ngang dài (—), dấu chấm phẩy (;), hay dấu hai chấm kiểu đề mục hành chính.
+   - 90% bài Threads thật KHÔNG đặt dấu chấm (.) ở cuối câu cuối cùng; cứ kết bằng chữ trơn hoặc nhẹ nhàng 1 từ đệm (nhỉ, á, nha, chứ, cơ mà) hoặc '=))' / ':))' (tối đa 1 lần, không lạm dụng).
+   - TUYỆT ĐỐI KHÔNG dùng bất kỳ emoji/icon Unicode nào.
+5. REPLY GẮN LINK (threads_reply_post, 90-240 ký tự):
+   - Viết như bạn tự bình luận bổ sung ngay dưới bài mình kiểu người thật chia sẻ kinh nghiệm mua/dùng đồ — KHÔNG mở đầu kiểu "Tiện nói chuyện chọn đồ đáng tiền, món này đang có giá ổn:".
+   - Nói ngắn gọn 1-2 câu: tại sao thấy hợp với chuyện ở bài chính + giá thực trả (nếu có) + 1 điểm lấn cấn/lưu ý thật (kiểu "mỗi tội...", "cơ mà ai... thì khỏi mua") + Affiliate URL nguyên văn.
+"""
+
 
 def strip_emojis(text: str) -> str:
-    """Remove all emojis/icons so published copy reads cleanly like human-written text."""
+    """Remove all Unicode emojis/icons and AI-telltale em-dashes while keeping clean human punctuation."""
     cleaned = EMOJI_RE.sub("", text)
+    cleaned = cleaned.replace("—", " - ").replace("–", "-")
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     cleaned = re.sub(r"(?m)^[ \t]+", "", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
@@ -94,7 +149,7 @@ class ThreadsRewritePack(BaseModel):
 
 
 class EditorAgent:
-    """Agent 2: Uses Gemini Helium + strict guardrails to craft diverse Threads main + affiliate reply."""
+    """Agent 2: Uses Gemini Helium + real VN Threads linguistic DNA to craft human-like posts."""
 
     def __init__(
         self,
@@ -154,30 +209,26 @@ class EditorAgent:
         topic_note = f"Chủ đề ưu tiên lần này: {topic}.\n" if topic else ""
 
         system_instruction = (
-            f"Bạn là người sáng tạo nội dung cho giới trẻ Việt Nam trên Threads ({self.niche.brand.threads_handle}).\n"
-            f"Phong cách viết: {self.niche.persona.tone}\n"
-            f"Đối tượng độc giả: {self.niche.persona.audience}\n"
-            "QUY TẮC BẮT BUỘC:\n"
-            "1. Viết tiếng Việt tự nhiên như người trẻ thật đang chia sẻ trên Threads, tuyệt đối không bịa giá/thông số/link. "
-            "TUYỆT ĐỐI KHÔNG dùng bất kỳ emoji hay icon nào trong toàn bộ các trường nội dung.\n"
-            "2. Mọi URL phải giữ nguyên chính xác từ dữ liệu đầu vào.\n"
-            "3. KHÔNG viết kiểu bản tin báo chí, KHÔNG nhắc Telegram hay kênh khác. Tập trung 100% vào 1 bài Threads đắt giá.\n"
-            f"4. threads_main_post (tối đa 420 ký tự, công thức [{angle['name']}]):\n"
-            f"   - Hướng triển khai: {angle['guide']}\n"
-            "   - 1–2 dòng đầu đánh thẳng tâm lý khiến người đọc dừng lướt; viết thoáng, đời thường, không văn mẫu AI.\n"
-            "   - TUYỆT ĐỐI CẤM nhắc đến deal, sản phẩm, link, hay bất kỳ câu nào dạng 'mình để ... ở bên dưới', 'link dưới bình luận', 'xem dưới comment', 'ghim bên dưới'.\n"
-            "   - TUYỆT ĐỐI KHÔNG chèn bất kỳ đường link http/https nào trong threads_main_post.\n"
-            "5. threads_reply_post (tối đa 450 ký tự — chuẩn chống mùi seeding trên Threads VN):\n"
-            "   - Từ danh sách KHO DEAL, CHỌN ĐÚNG 1 deal KHỚP NGỮ CẢNH NHẤT với câu chuyện ở bài chính "
-            "(VD: bài công sở/học tập chọn GITIHO/ELSA/phím cơ; bài đi chơi/du lịch chọn Klook/Trip/sạc dự phòng; bài đời sống chọn khăn giấy/đồ tiện ích).\n"
-            "   - Chuyển mạch tự nhiên từ bài chính sang deal đó, nêu rõ giá thực trả + ít nhất 1 điểm trừ thật hoặc ai KHÔNG nên mua + Affiliate URL chính xác.\n"
-            "   - KHÔNG chèn link Telegram hay mời vào kênh khác."
+            f"Bạn là một người Việt trẻ bình thường (~24-27 tuổi) đang tự gõ bài trên tài khoản Threads cá nhân ({self.niche.brand.threads_handle}), KHÔNG phải copywriter hay AI.\n"
+            f"Phong cách: {self.niche.persona.tone}\n"
+            f"{REAL_THREADS_STYLE_FEWSHOTS}\n"
+            f"{ANTI_AI_SLOP_RULES}\n"
+            "YÊU CẦU KỸ THUẬT:\n"
+            "1. Tuyệt đối không bịa giá, thông số, hay URL. Mọi URL phải giữ nguyên chính xác từ dữ liệu đầu vào.\n"
+            "2. KHÔNG viết kiểu tóm tắt tin báo, KHÔNG nhắc Telegram hay kênh khác.\n"
+            f"3. threads_main_post (70-220 ký tự, tối đa 280 ký tự — áp dụng [{angle['name']}]):\n"
+            f"   - Cách triển khai: {angle['guide']}\n"
+            "   - TUYỆT ĐỐI CẤM nhắc deal/sản phẩm/link hay bất kỳ câu nào dạng 'mình để ... ở bên dưới', 'link dưới bình luận', 'xem dưới comment'.\n"
+            "   - TUYỆT ĐỐI KHÔNG chứa http/https.\n"
+            "4. threads_reply_post (90-240 ký tự, tối đa 300 ký tự):\n"
+            "   - Từ KHO DEAL, chọn đúng 1 món KHỚP NGỮ CẢNH NHẤT với bài chính.\n"
+            "   - Viết cực tự nhiên như tự comment bổ sung (nêu giá thật nếu có + 1 nhược điểm/lưu ý nhỏ thật lòng + Affiliate URL nguyên văn)."
         )
 
         prompt = (
             f"Ngày: {date_label}\n{topic_note}\n"
-            f"=== NGUỒN CHỦ ĐỀ / TIN TỨC ===\n{news_block or '(Không có tin mới)'}\n\n"
-            f"=== KHO DEAL ĐA NỀN TẢNG (chọn 1 món khớp chủ đề nhất) ===\n{deals_block or '(Không có deal)'}\n\n"
+            f"=== GỢI Ý CHỦ ĐỀ TỪ TIN TỨC HÔM NAY (chỉ lấy 1 ý hay nhất để chém tự nhiên, đừng tóm tắt báo) ===\n{news_block or '(Không có tin mới)'}\n\n"
+            f"=== KHO DEAL ĐA NỀN TẢNG (chọn 1 món khớp mạch chuyện nhất) ===\n{deals_block or '(Không có deal)'}\n\n"
             "Hãy tạo ContentPack theo đúng JSON schema."
         )
 
@@ -186,7 +237,7 @@ class EditorAgent:
             system_instruction=system_instruction,
             prompt=prompt,
             response_model=ContentPack,
-            temperature=0.55,
+            temperature=0.72,
         )
 
     def regenerate_threads_only(
@@ -196,10 +247,10 @@ class EditorAgent:
         deals: list[DealItem],
         angle_index: int | None = None,
     ) -> tuple[str, str]:
-        """Use Gemini Helium to rewrite a fresher, spicier Threads main + reply using a rotating VN viral angle."""
+        """Rewrite a shorter, more human VN Threads post using a rotating real-Threads formula."""
         angle = pick_threads_angle(angle_index)
         news_context = "\n".join(
-            f"- {item.title}: {item.summary} ({item.angle_note})"
+            f"- {item.title}: {item.summary}"
             for item in existing_pack.source_stories
         )
         deals_context = "\n".join(
@@ -211,19 +262,17 @@ class EditorAgent:
         )
 
         system_instruction = (
-            f"Bạn là người sáng tạo nội dung trẻ trung, sắc sảo trên Threads Việt Nam ({self.niche.brand.threads_handle}).\n"
-            f"Phong cách: {self.niche.persona.tone}\n"
-            f"CÔNG THỨC ÁP DỤNG LẦN NÀY — [{angle['name']}]:\n{angle['guide']}\n\n"
-            "YÊU CẦU BẮT BUỘC:\n"
-            "1. threads_main_post (<= 420 ký tự): viết khác hẳn bản cũ, bám chặt công thức phía trên. "
-            "1–2 dòng đầu đánh thẳng tâm lý/nghịch lý để người đọc khựng lại, ngôn ngữ đời thường tự nhiên, TUYỆT ĐỐI KHÔNG dùng bất kỳ emoji/icon nào, kết bằng câu hỏi mở kéo reply.\n"
-            "2. TUYỆT ĐỐI CẤM câu kiểu 'mình để ... ở bên dưới', 'dưới bình luận', 'dưới comment', không nhắc tới deal/link, không chứa http/https.\n"
-            "3. threads_reply_post (<= 450 ký tự — không có mùi seeding): chuyển mạch tự nhiên từ bài chính sang 1 deal hợp ngữ cảnh nhất, "
-            "nêu rõ giá thực trả + 1 nhược điểm thật hoặc ai KHÔNG nên mua + Affiliate URL chính xác (không chèn link Telegram)."
+            f"Bạn là người Việt trẻ (~25 tuổi) đang tự gõ bài trên Threads ({self.niche.brand.threads_handle}), KHÔNG phải AI hay nhà báo.\n"
+            f"{REAL_THREADS_STYLE_FEWSHOTS}\n"
+            f"{ANTI_AI_SLOP_RULES}\n"
+            f"KIỂU VIẾT LẦN NÀY — [{angle['name']}]:\n{angle['guide']}\n\n"
+            "YÊU CẦU:\n"
+            "1. threads_main_post (70-220 ký tự, tối đa 280 ký tự): viết khác hẳn bản cũ, đời và ngắn hơn bản cũ rõ rệt, 0 icon, 0 link, 0 câu 'mình để bên dưới'.\n"
+            "2. threads_reply_post (90-240 ký tự): tự bình luận ngắn gọn tự nhiên sang 1 deal khớp nhất, giữ nguyên giá thật + 1 lưu ý/điểm trừ nhỏ + Affiliate URL nguyên văn."
         )
         prompt = (
-            f"Bản Threads cũ (hãy đổi góc viết mới hoàn toàn, cuốn và đời hơn bản này):\n{existing_pack.threads_main_post}\n\n"
-            f"Chủ đề / tin gốc:\n{news_context or existing_pack.post_title}\n\n"
+            f"Bản cũ (đang hơi dài/mùi AI, hãy viết lại ngắn và giống người thật gõ tay hơn hẳn):\n{existing_pack.threads_main_post}\n\n"
+            f"Chủ đề gốc:\n{news_context or existing_pack.post_title}\n\n"
             f"Deal có sẵn:\n{deals_context}"
         )
 
@@ -232,7 +281,7 @@ class EditorAgent:
             system_instruction=system_instruction,
             prompt=prompt,
             response_model=ThreadsRewritePack,
-            temperature=0.78,
+            temperature=0.82,
         )
         temp_pack = existing_pack.model_copy(
             update={
@@ -254,7 +303,7 @@ class EditorAgent:
                 title=n.title,
                 url=n.url,
                 summary=n.summary or f"Ghi nhận từ {n.source}.",
-                angle_note=n.why_selected or f"Chủ đề {n.category} đáng chú ý từ {n.source}.",
+                angle_note=n.why_selected or f"Chủ đề {n.category} từ {n.source}.",
             )
             for n in news_items
         ]
@@ -262,13 +311,13 @@ class EditorAgent:
             DealSpotlight(
                 product_id=d.product_id,
                 title=d.title,
-                sale_price_display=d.sale_price_display or "Xem giá ưu đãi",
+                sale_price_display=d.sale_price_display or "Xem ưu đãi",
                 original_price_display=d.original_price_display,
                 discount_pct=d.discount_pct,
                 review_note=(
                     " - ".join(d.highlights[:2])
                     if d.highlights
-                    else d.voucher_note or f"Đánh giá {d.rating}/5 tại {d.shop_name or d.source}."
+                    else d.voucher_note or f"Tại {d.shop_name or d.source}."
                 ),
                 affiliate_url=d.affiliate_url,
             )
@@ -276,25 +325,23 @@ class EditorAgent:
         ]
 
         lead_story = news_items[0] if news_items else None
-        lead_title = lead_story.title if lead_story else f"Chuyện đáng chú ý ngày {date_label}"
+        lead_title = lead_story.title if lead_story else f"Chuyện hôm nay {date_label}"
         topic_tag = lead_story.category if lead_story else "Đời sống"
         lead_deal = spotlights[0] if spotlights else None
 
         threads_main = (
-            f"Đọc chuyện '{_truncate_clean(lead_title, 120)}' mà thấy đúng tâm lý nhiều người trẻ bây giờ.\n\n"
-            f"{_truncate_clean(lead_story.summary, 180) if lead_story and lead_story.summary else 'Nhiều thứ trên mạng nghe rất hay nhưng trải nghiệm thực tế lại khác hẳn.'}\n\n"
-            "Mọi người gặp tình huống tương tự ngoài đời thường xử lý kiểu nào?"
+            f"nay đọc vụ {_truncate_clean(lead_title, 110).lower()} mà thấy quen ngang\n"
+            "nhiều lúc ngoài đời toàn mấy chuyện nhỏ xíu vậy mà tốn bao nhiêu sức"
         )
 
         if lead_deal:
-            disc_txt = f", -{lead_deal.discount_pct}%" if lead_deal.discount_pct > 0 else ""
+            price_txt = f" tầm {lead_deal.sale_price_display}" if lead_deal.sale_price_display else ""
             threads_reply = (
-                f"Tiện nói chuyện chọn đồ đáng tiền, món này đang có giá ổn: {_truncate_clean(lead_deal.title, 85)} "
-                f"({lead_deal.sale_price_display}{disc_txt}).\n"
-                f"{lead_deal.affiliate_url}"
+                f"tiện ai đang kiếm {_truncate_clean(lead_deal.title, 70)} thì chỗ này đang để{price_txt}, "
+                f"xem kỹ phân loại trước khi bấm nha {lead_deal.affiliate_url}"
             )
         else:
-            threads_reply = "Mọi người có gợi ý nào hay ho hơn chia sẻ thêm bên dưới nhé."
+            threads_reply = "ai gặp cảnh giống vậy kể nghe chơi với"
 
         return ContentPack(
             topic_tag=topic_tag,
@@ -312,7 +359,7 @@ class EditorAgent:
         news_items: list[NewsItem],
         deals: list[DealItem],
     ) -> ContentPack:
-        """Prevent hallucinated prices/links, strip emojis & comment-bait, protect Threads organic reach."""
+        """Prevent hallucinated prices/links, strip emojis/em-dashes & comment-bait, protect organic reach."""
         deal_map = {d.product_id: d for d in deals}
 
         verified_spotlights: list[DealSpotlight] = []
@@ -356,7 +403,7 @@ class EditorAgent:
             st.summary = strip_emojis(st.summary)
             st.angle_note = strip_emojis(st.angle_note)
 
-        # Strip emojis, external URLs & comment-bait lines from Threads main post
+        # Strip emojis, em-dashes, external URLs & comment-bait lines from Threads main post
         cleaned_main = strip_emojis(THREADS_BAIT_LINE_RE.sub("", pack.threads_main_post))
         if self.niche.publishing.threads_link_in_reply:
             cleaned_main = URL_RE.sub("", cleaned_main)
