@@ -26,6 +26,7 @@ BOT_COMMANDS: list[dict[str, str]] = [
     {"command": "deldeal", "description": "Gỡ deal hết hạn khỏi kho (/deldeal ID)"},
     {"command": "edit", "description": "Chỉnh sửa thủ công bài Threads trước khi đăng"},
     {"command": "stats", "description": "Xem thống kê bài viết, deal & lượt đăng"},
+    {"command": "clear", "description": "Xóa lịch sử trò chuyện AI để bắt đầu mạch mới"},
     {"command": "cancel", "description": "Hủy thao tác đang mở"},
 ]
 
@@ -55,6 +56,9 @@ TOPIC_LABELS: dict[str, str] = {
     "du-lich": "Du lịch / Ăn chơi",
     "giai-tri": "Giải trí / Phim nhạc",
     "cong-nghe": "Công nghệ / AI",
+    "suc-khoe": "Sức khỏe",
+    "lam-dep": "Làm đẹp",
+    "decor": "Decor / Nhà cửa",
 }
 
 
@@ -70,6 +74,7 @@ class TelegramApprovalBot:
         on_rerender_draft: Callable[[DraftRecord], None] | None = None,
         on_regenerate_threads: Callable[[int], DraftRecord] | None = None,
         on_inspect_link: Callable[[str], tuple[DealItem, bool]] | None = None,
+        on_chat: Callable[[str, list[tuple[str, str]]], str] | None = None,
         timeout: float = 35.0,
     ) -> None:
         self.settings = settings
@@ -79,6 +84,7 @@ class TelegramApprovalBot:
         self.on_rerender_draft = on_rerender_draft
         self.on_regenerate_threads = on_regenerate_threads
         self.on_inspect_link = on_inspect_link
+        self.on_chat = on_chat
         self.bot_token = settings.telegram_bot_token.strip()
         self.admin_chat_id = settings.telegram_admin_chat_id.strip()
         self.timeout = timeout
@@ -86,6 +92,7 @@ class TelegramApprovalBot:
         self._awaiting_deal_link: bool = False
         self._pending_deal: DealItem | None = None
         self._pending_deal_edit_field: str | None = None
+        self._chat_history: list[tuple[str, str]] = []
 
     @property
     def is_configured(self) -> bool:
@@ -133,6 +140,11 @@ class TelegramApprovalBot:
                 [
                     {"text": "Chủ đề: Giải trí", "callback_data": "runtopic:giai-tri"},
                     {"text": "Chủ đề: Công nghệ", "callback_data": "runtopic:cong-nghe"},
+                ],
+                [
+                    {"text": "Chủ đề: Sức khỏe", "callback_data": "runtopic:suc-khoe"},
+                    {"text": "Chủ đề: Làm đẹp", "callback_data": "runtopic:lam-dep"},
+                    {"text": "Chủ đề: Decor", "callback_data": "runtopic:decor"},
                 ],
                 [
                     {"text": "Thêm link Deal tự động", "callback_data": "cmd:adddeal"},
@@ -537,6 +549,11 @@ class TelegramApprovalBot:
             self._send_edit_menu(http, draft)
             return
 
+        if text.startswith("/clear"):
+            self._chat_history.clear()
+            self._send_admin_text(http, "Đã xóa lịch sử trò chuyện AI. Bạn có thể bắt đầu chủ đề mới!")
+            return
+
         if text.startswith("/run"):
             self._clear_interactive_state()
             topic_arg = text[len("/run") :].strip() or None
@@ -558,6 +575,47 @@ class TelegramApprovalBot:
 
         if re.fullmatch(r"https?://\S+", text):
             self._inspect_and_preview_deal_url(http, text)
+            return
+
+        if self.on_chat:
+            self._handle_free_chat(http, text)
+
+    def _handle_free_chat(self, http: httpx.Client, text: str) -> None:
+        assert self.on_chat is not None
+        try:
+            http.post(
+                f"{self.base_url}/sendChatAction",
+                json={"chat_id": self.admin_chat_id, "action": "typing"},
+            )
+        except Exception:
+            pass
+        try:
+            reply = self.on_chat(text, list(self._chat_history))
+            self._chat_history.append(("user", text))
+            self._chat_history.append(("model", reply))
+            if len(self._chat_history) > 20:
+                self._chat_history = self._chat_history[-20:]
+            self._send_plain_text(http, reply)
+        except Exception as exc:
+            logger.exception("Free chat failed")
+            self._send_admin_text(
+                http,
+                f"<b>AI đang bận hoặc gặp lỗi</b>: <code>{html.escape(str(exc)[:300])}</code>\n"
+                "Bạn thử nhắn lại sau vài giây nhé.",
+            )
+
+    def _send_plain_text(self, http: httpx.Client, text: str) -> None:
+        chunk_size = 4000
+        cleaned = text.strip() or "(Trống)"
+        for idx in range(0, len(cleaned), chunk_size):
+            http.post(
+                f"{self.base_url}/sendMessage",
+                json={
+                    "chat_id": self.admin_chat_id,
+                    "text": cleaned[idx : idx + chunk_size],
+                    "disable_web_page_preview": True,
+                },
+            )
 
     def notify_admin(self, html_text: str, client: httpx.Client | None = None) -> None:
         if not self.is_configured:
