@@ -84,6 +84,7 @@ def fetch_rss_feed(
                 title=title,
                 url=clean_link,
                 source=feed_cfg.name,
+                category=feed_cfg.category,
                 summary=summary,
                 lang=feed_cfg.lang,
                 published_at=published_at,

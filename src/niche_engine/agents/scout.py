@@ -51,11 +51,21 @@ class ScoutAgent:
             utm_source=settings.accesstrade_utm_source,
         )
 
-    def scout_news(self, *, offline_llm: bool = False) -> list[NewsItem]:
+    def scout_news(self, *, offline_llm: bool = False, topic: str | None = None) -> list[NewsItem]:
         raw_items: list[NewsItem] = []
         seen_batch: set[str] = set()
+        topic_clean = (topic or "").strip().lower()
 
-        for feed in self.niche.news.rss_feeds:
+        feeds = self.niche.news.rss_feeds
+        if topic_clean:
+            matched_feeds = [
+                f for f in feeds
+                if topic_clean in f.category.lower() or topic_clean in f.name.lower()
+            ]
+            if matched_feeds:
+                feeds = matched_feeds
+
+        for feed in feeds:
             fetched = fetch_rss_feed(
                 feed,
                 max_age_hours=self.niche.news.max_age_hours,
@@ -76,14 +86,14 @@ class ScoutAgent:
 
         self.storage.record_seen_news(raw_items)
 
-        # Keep top candidate pool before calling Light LLM (saves tokens!)
+        # Keep diverse top candidate pool across categories before calling Gemini HIGH ranking
         raw_items.sort(key=lambda x: x.score, reverse=True)
-        candidates = raw_items[: max(12, self.niche.news.target_digest_count * 3)]
+        candidates = raw_items[: max(16, self.niche.news.target_digest_count * 5)]
         target_n = self.niche.news.target_digest_count
 
         if self.llm.is_enabled and not offline_llm and len(candidates) > target_n:
             try:
-                return self._rank_news_with_light_llm(candidates, target_n)
+                return self._rank_news_with_light_llm(candidates, target_n, topic=topic_clean)
             except Exception as exc:
                 logger.warning("Light LLM news ranking failed, falling back to heuristics: %s", exc)
 
@@ -102,25 +112,31 @@ class ScoutAgent:
         self,
         candidates: list[NewsItem],
         target_n: int,
+        *,
+        topic: str = "",
     ) -> list[NewsItem]:
         catalog = "\n".join(
-            f"- id={it.item_id} | source={it.source} | title={it.title} | summary={it.summary[:180]}"
+            f"- id={it.item_id} | cat={it.category} | source={it.source} | title={it.title} | summary={it.summary[:180]}"
             for it in candidates
         )
+        topic_clause = f"Ưu tiên chủ đề liên quan tới '{topic}'.\n" if topic else ""
         prompt = (
-            f"Chọn đúng {target_n} tin đáng đọc nhất cho độc giả: {self.niche.persona.audience}.\n"
-            f"Ưu tiên tin có tính ứng dụng cao, mới mẻ, tránh trùng lặp chủ đề giữa các tin được chọn.\n"
+            f"Chọn đúng {target_n} câu chuyện/xu hướng DỄ TẠO TRANH LUẬN & HÚT TƯƠNG TÁC NHẤT trên Threads Việt Nam "
+            f"cho đối tượng: {self.niche.persona.audience}.\n"
+            f"{topic_clause}"
+            "ƯU TIÊN: chuyện đời sống, công sở, tiêu dùng, xu hướng giới trẻ, cảnh báo lừa đảo, giải trí, du lịch, hoặc công nghệ gần gũi đời sống.\n"
+            "TRÁNH TUYỆT ĐỐI: kết quả xổ số, tin hành chính/chính trị khô khan, số liệu vĩ mô nhàm chán.\n"
             f"Danh sách ứng viên:\n{catalog}"
         )
         ranked = self.llm.generate_structured(
             tier="light",
             system_instruction=(
-                "Bạn là biên tập viên lọc tin tức chuyên nghiệp. "
+                "Bạn là biên tập viên nội dung Threads Việt Nam cực nhạy trend giới trẻ. "
                 "Chỉ chọn item_id có trong danh sách đầu vào và trả JSON đúng schema."
             ),
             prompt=prompt,
             response_model=NewsRankingResponse,
-            temperature=0.1,
+            temperature=0.15,
         )
 
         by_id = {it.item_id: it for it in candidates}

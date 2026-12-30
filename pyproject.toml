@@ -4,15 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "niche-affiliate-engine"
-version = "0.1.0"
-description = "Multi-agent niche morning newsletter & affiliate content engine (Gemini API Free Tier + Telegram HITL + Threads + Email)"
+version = "0.2.0"
+description = "Multi-agent Threads & Telegram youth content + multi-platform affiliate engine (Gemini 4 Helium + Supabase)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "feedparser>=6.0.11",
     "google-genai>=1.0.0",
     "httpx>=0.27.2",
-    "jinja2>=3.1.4",
     "pillow>=10.4.0",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.5.0",

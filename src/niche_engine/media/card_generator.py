@@ -144,7 +144,7 @@ def generate_morning_card(
     y += 26
 
     # Highlights
-    draw.text((96, y), "ĐIỂM NÓNG SÁNG NAY", font=font_section, fill=(56, 189, 248))
+    draw.text((96, y), "ĐIỂM ĐÁNG CHÚ Ý", font=font_section, fill=(56, 189, 248))
     y += 42
     for idx, bullet in enumerate(pack.card_highlights[:3], start=1):
         wrapped = _wrap_text(draw, f"{idx}. {bullet}", font_bullet, max_width=888, max_lines=2)

@@ -1,4 +1,4 @@
-"""Agent 2 (Editor): Crafts Telegram digest, Threads post+reply, and Email HTML with strict guardrails."""
+"""Agent 2 (Editor): Crafts viral Threads (main + natural affiliate reply) & Telegram posts for VN youth."""
 
 from __future__ import annotations
 
@@ -6,28 +6,26 @@ import html
 import logging
 import re
 from datetime import datetime
-from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import BaseModel
 
 from niche_engine.config import AppSettings, NicheConfig
 from niche_engine.llm import GeminiRouter
-from niche_engine.models import ContentPack, DealItem, DealSpotlight, EmailNewsItem, NewsItem
+from niche_engine.models import ContentPack, DealItem, DealSpotlight, NewsItem, SourceStory
 
 logger = logging.getLogger(__name__)
 URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 EMOJI_RE = re.compile(
     "["
-    "\U0001F1E0-\U0001F1FF"  # flags
-    "\U0001F300-\U0001F5FF"  # symbols & pictographs
-    "\U0001F600-\U0001F64F"  # emoticons
-    "\U0001F680-\U0001F6FF"  # transport & map
-    "\U0001F700-\U0001FAFF"  # extended symbols & pictographs
-    "\u2300-\u23FF"          # misc technical
-    "\u2600-\u27BF"          # dingbats & misc symbols (incl. ❌ ✅ ☀️ ✨)
-    "\u2B00-\u2BFF"          # arrows & shapes
-    "\ufe0e\ufe0f\u200d"     # variation selectors & ZWJ
+    "\U0001F1E0-\U0001F1FF"
+    "\U0001F300-\U0001F5FF"
+    "\U0001F600-\U0001F64F"
+    "\U0001F680-\U0001F6FF"
+    "\U0001F700-\U0001FAFF"
+    "\u2300-\u23FF"
+    "\u2600-\u27BF"
+    "\u2B00-\u2BFF"
+    "\ufe0e\ufe0f\u200d"
     "]+",
     flags=re.UNICODE,
 )
@@ -37,6 +35,45 @@ THREADS_BAIT_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# 4 công thức viral đa chủ đề chuẩn nhịp giới trẻ Việt Nam trên Threads
+THREADS_VIRAL_ANGLES: list[dict[str, str]] = [
+    {
+        "id": "gioi_tre_trend",
+        "name": "Góc Xu hướng giới trẻ / Giải trí / Cảnh báo thực tế",
+        "guide": (
+            "Bắt đúng chuyện đang khiến giới trẻ Việt bàn tán (đời sống, giải trí, mạng xã hội, lừa đảo, đi chơi). "
+            "Mở bằng 1–2 câu đời thường cực tự nhiên như đang tám chuyện thật trên Threads, nêu 1 góc nhìn bất ngờ hoặc sự thật ít ai để ý, "
+            "kết bằng câu hỏi mở khiến người đọc muốn nhảy vào kể trải nghiệm của chính họ."
+        ),
+    },
+    {
+        "id": "cong_so_ky_nang",
+        "name": "Góc Công sở, Đi làm & Tiền bạc của người trẻ",
+        "guide": (
+            "Đánh thẳng vào tâm lý dân văn phòng trẻ, sinh viên mới ra trường hoặc freelancer "
+            "(áp lực lương thưởng, kỹ năng mới, AI hỗ trợ công việc, cân bằng cuộc sống). "
+            "Giọng thẳng thắn, thực tế như đồng nghiệp chia sẻ thật, kết bằng câu hỏi mở tạo tranh luận tự nhiên."
+        ),
+    },
+    {
+        "id": "doi_song_tieu_dung",
+        "name": "Góc Đời sống & Tiêu dùng tỉnh táo (Đối lập)",
+        "guide": (
+            "Dùng cấu trúc đối lập sắc gọn kiểu 'Trên mạng nói: ... / Thực tế: ...' hoặc 'Tưởng đáng tiền vs Đáng tiền thật' "
+            "(chỉ dùng chữ thuần và dấu gạch ngang '-', TUYỆT ĐỐI KHÔNG dùng icon). "
+            "Giúp người trẻ nhìn tỉnh táo chuyện mua sắm, du lịch, học tập hay công nghệ, kết bằng 1 câu hỏi gọn."
+        ),
+    },
+    {
+        "id": "tinh_huong_thuc_te",
+        "name": "Góc Tình huống đời thường + Ngân sách thật",
+        "guide": (
+            "Đi từ 1 tình huống nhỏ ai cũng từng gặp (đi làm, đi du lịch, sống một mình, tự học, chăm sóc góc sinh hoạt). "
+            "Giọng gần gũi, chân thật, không rao giảng, không liệt kê thông số kỹ thuật, kết bằng câu hỏi xin góc nhìn cộng đồng Threads."
+        ),
+    },
+]
+
 
 def strip_emojis(text: str) -> str:
     """Remove all emojis/icons so published copy reads cleanly like human-written text."""
@@ -45,39 +82,6 @@ def strip_emojis(text: str) -> str:
     cleaned = re.sub(r"(?m)^[ \t]+", "", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
-
-# 3 công thức viral đúng nhịp Threads Việt Nam (luân phiên tự động để kênh không bị một màu)
-THREADS_VIRAL_ANGLES: list[dict[str, str]] = [
-    {
-        "id": "office_ai",
-        "name": "Góc Công sở × AI",
-        "guide": (
-            "Đánh thẳng vào nỗi đau/tâm lý dân văn phòng trẻ & dev trước làn sóng AI "
-            "(sợ bị thay thế, sếp đòi dùng AI làm nhanh gấp đôi, phụ thuộc AI cloud hay mất kiểm soát agent). "
-            "Mở bằng 1–2 câu ngắn cực chạm, giọng thẳng thắn như kể chuyện công sở thật, "
-            "kết bằng câu hỏi mở khiến anh em đi làm phải nhảy vào chia sẻ/tranh luận."
-        ),
-    },
-    {
-        "id": "worth_vs_regret",
-        "name": "Góc Đáng tiền vs Tiền ngu (Đối lập)",
-        "guide": (
-            "Dùng cấu trúc đối lập sắc gọn kiểu 'Hãng hứa: ... / Thực tế: ...' hoặc 'Tổng kết đáng tiền vs phí tiền' / 'Không giấu nghề' (chỉ dùng chữ thuần và dấu gạch ngang '-', KHÔNG dùng icon). "
-            "So sánh thứ bị thổi phồng/lời hứa rỗng trong giới tech với giá trị thực tế hàng ngày. "
-            "Nhịp văn ngắn, thoáng, dùng ngôn ngữ đời thường tự nhiên (đáng từng đồng, tỉnh táo), "
-            "kết bằng 1 câu hỏi mời mọi người kể trải nghiệm thật của họ."
-        ),
-    },
-    {
-        "id": "real_budget",
-        "name": "Góc Tình huống thật + Ngân sách cụ thể",
-        "guide": (
-            "Kể từ 1 tình huống đời thường ai đi làm/đi học cũng gặp (đi làm cần gọn nhẹ, tối ưu góc bàn làm việc, "
-            "chọn đồ công nghệ hợp túi tiền không mua theo trend). Giọng gần gũi như bạn bè hỏi/bàn chuyện thật trên Threads, "
-            "tuyệt đối không liệt kê thông số kỹ thuật khô khan, kết bằng câu hỏi mở xin góc nhìn/kinh nghiệm thực tế."
-        ),
-    },
-]
 
 
 def pick_threads_angle(seed: int | None = None) -> dict[str, str]:
@@ -91,7 +95,7 @@ class ThreadsRewritePack(BaseModel):
 
 
 class EditorAgent:
-    """Agent 2: Uses Smart LLM tier + deterministic price/link anti-hallucination guardrails."""
+    """Agent 2: Uses Gemini Helium + strict guardrails to craft diverse Threads & Telegram posts."""
 
     def __init__(
         self,
@@ -102,11 +106,6 @@ class EditorAgent:
         self.settings = settings
         self.niche = niche
         self.llm = llm
-        templates_dir = self.settings.resolve_path("templates")
-        self.jinja = Environment(
-            loader=FileSystemLoader(str(templates_dir)),
-            autoescape=select_autoescape(["html", "xml"]),
-        )
 
     def create_content_pack(
         self,
@@ -114,29 +113,30 @@ class EditorAgent:
         news_items: list[NewsItem],
         deals: list[DealItem],
         date_label: str,
+        topic: str | None = None,
         offline_llm: bool = False,
-    ) -> tuple[ContentPack, str]:
+    ) -> ContentPack:
         if self.llm.is_enabled and not offline_llm:
             try:
-                pack = self._generate_with_smart_llm(news_items, deals, date_label)
+                pack = self._generate_with_smart_llm(news_items, deals, date_label, topic=topic)
             except Exception as exc:
                 logger.warning("Smart LLM Editor failed, falling back to offline composer: %s", exc)
                 pack = self._compose_offline_pack(news_items, deals, date_label)
         else:
             pack = self._compose_offline_pack(news_items, deals, date_label)
 
-        pack = self.enforce_guardrails(pack, news_items=news_items, deals=deals)
-        email_html = self.render_email_html(pack, date_label=date_label)
-        return pack, email_html
+        return self.enforce_guardrails(pack, news_items=news_items, deals=deals)
 
     def _generate_with_smart_llm(
         self,
         news_items: list[NewsItem],
         deals: list[DealItem],
         date_label: str,
+        *,
+        topic: str | None = None,
     ) -> ContentPack:
         news_block = "\n".join(
-            f"{idx}. [{n.source}] {n.title}\n   URL: {n.url}\n   Tóm tắt gốc: {n.summary}"
+            f"{idx}. [{n.category} | {n.source}] {n.title}\n   URL: {n.url}\n   Tóm tắt gốc: {n.summary}"
             for idx, n in enumerate(news_items, start=1)
         )
         deals_block = "\n".join(
@@ -152,36 +152,38 @@ class EditorAgent:
         )
 
         angle = pick_threads_angle()
+        topic_note = f"Chủ đề ưu tiên lần này: {topic}.\n" if topic else ""
+
         system_instruction = (
-            f"Bạn là tổng biên tập của thương hiệu '{self.niche.brand.name}' "
-            f"({self.niche.brand.tagline}).\n"
+            f"Bạn là người sáng tạo nội dung cho giới trẻ Việt Nam trên Threads ({self.niche.brand.threads_handle}) "
+            f"và kênh Telegram ({self.niche.brand.telegram_handle}).\n"
             f"Phong cách viết: {self.niche.persona.tone}\n"
             f"Đối tượng độc giả: {self.niche.persona.audience}\n"
             "QUY TẮC BẮT BUỘC:\n"
-            "1. Viết tiếng Việt tự nhiên, gọn gàng, tuyệt đối không bịa giá/thông số/link. TUYỆT ĐỐI KHÔNG dùng bất kỳ emoji hay icon nào trong tất cả các trường nội dung.\n"
+            "1. Viết tiếng Việt tự nhiên như người trẻ thật đang chia sẻ trên Threads, tuyệt đối không bịa giá/thông số/link. "
+            "TUYỆT ĐỐI KHÔNG dùng bất kỳ emoji hay icon nào trong toàn bộ các trường nội dung.\n"
             "2. Mọi URL phải giữ nguyên chính xác từ dữ liệu đầu vào.\n"
-            "3. telegram_digest dùng định dạng HTML cơ bản của Telegram (chỉ dùng <b>, <i>, <a href=\"...\">), "
-            "PHẢI xuống dòng rõ ràng bằng ký tự \\n giữa tiêu đề, từng tin và mục deal để dễ đọc lướt trên điện thoại, "
-            "dài tối đa 2200 ký tự, escape ký tự & thành &amp;.\n"
-            f"4. threads_main_post (ƯU TIÊN CAO NHẤT — tối đa 420 ký tự, áp dụng công thức [{angle['name']}]):\n"
-            f"   - Hướng triển khai hôm nay: {angle['guide']}\n"
-            "   - CHỈ bám 1 (tối đa 2) chi tiết đắt giá nhất từ tin tức — KHÔNG liệt kê tin khô khan.\n"
-            "   - 1–3 dòng đầu cực cuốn khiến người đọc dừng lướt; viết như người thật trên Threads VN (có thể xuống dòng thoáng, tuyệt đối không văn mẫu AI).\n"
+            "3. KHÔNG viết kiểu 'bản tin sáng' hay bản tin tổng hợp báo chí khô khan. Chỉ tập trung khai thác 1 câu chuyện/góc nhìn đắt giá nhất.\n"
+            f"4. threads_main_post (ƯU TIÊN CAO NHẤT — tối đa 420 ký tự, công thức [{angle['name']}]):\n"
+            f"   - Hướng triển khai: {angle['guide']}\n"
+            "   - 1–2 dòng đầu đánh thẳng tâm lý khiến người đọc dừng lướt; viết thoáng, đời thường, không văn mẫu AI.\n"
             "   - TUYỆT ĐỐI CẤM nhắc đến deal, sản phẩm, link, hay bất kỳ câu nào dạng 'mình để ... ở bên dưới', 'link dưới bình luận', 'xem dưới comment', 'ghim bên dưới'.\n"
             "   - TUYỆT ĐỐI KHÔNG chèn bất kỳ đường link http/https nào trong threads_main_post.\n"
-            "5. threads_reply_post (tối đa 450 ký tự — chuẩn chống mùi seeding / 'check var' trên Threads VN):\n"
-            "   - Chuyển mạch cực tự nhiên từ ý bài chính sang 1 deal đồ tech/setup hợp ngữ cảnh nhất.\n"
-            "   - KHÔNG chép thông số kiểu mô tả sàn. Hãy nêu: bối cảnh dùng thật + giá thực trả sau voucher + **ít nhất 1 nhược điểm thật hoặc ai KHÔNG nên mua** để người đọc tin tưởng.\n"
-            "   - Gắn Affiliate URL chính xác từ dữ liệu đầu vào và 1 câu ngắn tự nhiên mời vào Telegram "
-            f"{self.niche.brand.telegram_invite_url}.\n"
-            "6. card_headline <= 60 ký tự, card_subheadline <= 90 ký tự, card_highlights gồm đúng 3 gạch đầu dòng ngắn (mỗi dòng <= 70 ký tự)."
+            "5. threads_reply_post (tối đa 450 ký tự — chuẩn chống mùi seeding trên Threads VN):\n"
+            "   - Từ danh sách DEAL ĐÃ LỌC, hãy CHỌN ĐÚNG 1 (tối đa 2) deal KHỚP NGỮ CẢNH NHẤT với câu chuyện ở bài chính "
+            "(VD: bài công sở/học tập thì chọn GITIHO/ELSA/phím cơ; bài đi chơi/đời sống thì chọn sạc dự phòng/khăn giấy/du lịch).\n"
+            "   - Chuyển mạch tự nhiên từ bài chính sang deal đó, nêu rõ giá thực trả + ít nhất 1 điểm trừ thật hoặc ai KHÔNG nên mua.\n"
+            f"   - Gắn Affiliate URL chính xác và 1 câu ngắn mời nhẹ vào kênh Telegram {self.niche.brand.telegram_invite_url}.\n"
+            "6. telegram_post: phiên bản ngắn gọn súc tích để đăng kênh Telegram (chỉ dùng HTML cơ bản <b>, <i>, <a href=\"...\">, "
+            "xuống dòng rõ ràng bằng \\n, tối đa 1500 ký tự, escape & thành &amp;), gồm câu chuyện chính + nguồn tham khảo + 1–2 deal phù hợp nhất.\n"
+            "7. card_headline <= 60 ký tự, card_subheadline <= 90 ký tự, card_highlights gồm 3 gạch đầu dòng ngắn (<= 70 ký tự/dòng)."
         )
 
         prompt = (
-            f"Ngày bản tin: {date_label}\n\n"
-            f"=== TIN TỨC ĐÃ CHỌN ===\n{news_block or '(Không có tin mới)'}\n\n"
-            f"=== DEAL ĐÃ LỌC ===\n{deals_block or '(Không có deal hôm nay)'}\n\n"
-            "Hãy tạo trọn bộ ContentPack theo đúng JSON schema."
+            f"Ngày: {date_label}\n{topic_note}\n"
+            f"=== NGUỒN CHỦ ĐỀ / TIN TỨC ===\n{news_block or '(Không có tin mới)'}\n\n"
+            f"=== KHO DEAL ĐA NỀN TẢNG (chọn 1–2 món khớp chủ đề nhất) ===\n{deals_block or '(Không có deal)'}\n\n"
+            "Hãy tạo ContentPack theo đúng JSON schema."
         )
 
         return self.llm.generate_structured(
@@ -189,7 +191,7 @@ class EditorAgent:
             system_instruction=system_instruction,
             prompt=prompt,
             response_model=ContentPack,
-            temperature=0.45,
+            temperature=0.55,
         )
 
     def regenerate_threads_only(
@@ -202,11 +204,11 @@ class EditorAgent:
         """Use Gemini Helium to rewrite a fresher, spicier Threads main + reply using a rotating VN viral angle."""
         angle = pick_threads_angle(angle_index)
         news_context = "\n".join(
-            f"- {item.title}: {item.summary} ({item.why_it_matters})"
-            for item in existing_pack.email_news_items
+            f"- {item.title}: {item.summary} ({item.angle_note})"
+            for item in existing_pack.source_stories
         )
         deals_context = "\n".join(
-            f"- {d.title} | Giá: {d.sale_price_display} | Giảm: {d.discount_pct}% | Voucher: {d.voucher_note} | Link: {d.affiliate_url}"
+            f"- {d.title} | Nền tảng: {d.shop_name or d.source} | Giá: {d.sale_price_display or 'Ưu đãi'} | Giảm: {d.discount_pct}% | Ghi chú: {d.voucher_note} | Link: {d.affiliate_url}"
             for d in deals
         ) or "\n".join(
             f"- {sp.title} | Giá: {sp.sale_price_display} | Note: {sp.review_note} | Link: {sp.affiliate_url}"
@@ -214,7 +216,7 @@ class EditorAgent:
         )
 
         system_instruction = (
-            f"Bạn là người sáng tạo nội dung công nghệ có gu sắc sảo trên Threads Việt Nam ({self.niche.brand.threads_handle}).\n"
+            f"Bạn là người sáng tạo nội dung trẻ trung, sắc sảo trên Threads Việt Nam ({self.niche.brand.threads_handle}).\n"
             f"Phong cách: {self.niche.persona.tone}\n"
             f"CÔNG THỨC ÁP DỤNG LẦN NÀY — [{angle['name']}]:\n{angle['guide']}\n\n"
             "YÊU CẦU BẮT BUỘC:\n"
@@ -222,12 +224,12 @@ class EditorAgent:
             "1–2 dòng đầu đánh thẳng tâm lý/nghịch lý để người đọc khựng lại, ngôn ngữ đời thường tự nhiên, TUYỆT ĐỐI KHÔNG dùng bất kỳ emoji/icon nào, kết bằng câu hỏi mở kéo reply.\n"
             "2. TUYỆT ĐỐI CẤM câu kiểu 'mình để ... ở bên dưới', 'dưới bình luận', 'dưới comment', không nhắc tới deal/link, không chứa http/https.\n"
             "3. threads_reply_post (<= 450 ký tự — không có mùi seeding): chuyển mạch tự nhiên từ bài chính sang 1 deal hợp ngữ cảnh nhất, "
-            "nêu rõ **giá thực trả sau voucher** + **1 nhược điểm thật hoặc ai KHÔNG nên mua** + Affiliate URL chính xác "
+            "nêu rõ giá thực trả + 1 nhược điểm thật hoặc ai KHÔNG nên mua + Affiliate URL chính xác "
             f"+ 1 câu nhẹ mời vào Telegram {self.niche.brand.telegram_invite_url}."
         )
         prompt = (
             f"Bản Threads cũ (hãy đổi góc viết mới hoàn toàn, cuốn và đời hơn bản này):\n{existing_pack.threads_main_post}\n\n"
-            f"Tin gốc:\n{news_context}\n\n"
+            f"Chủ đề / tin gốc:\n{news_context or existing_pack.post_title}\n\n"
             f"Deal có sẵn:\n{deals_context}"
         )
 
@@ -254,12 +256,12 @@ class EditorAgent:
         date_label: str,
     ) -> ContentPack:
         brand = self.niche.brand
-        email_news = [
-            EmailNewsItem(
+        stories = [
+            SourceStory(
                 title=n.title,
                 url=n.url,
-                summary=n.summary or f"Cập nhật mới từ {n.source}.",
-                why_it_matters=n.why_selected or f"Tin nổi bật trong nhóm chủ đề {brand.name} từ {n.source}.",
+                summary=n.summary or f"Ghi nhận từ {n.source}.",
+                angle_note=n.why_selected or f"Chủ đề {n.category} đáng chú ý từ {n.source}.",
             )
             for n in news_items
         ]
@@ -271,31 +273,48 @@ class EditorAgent:
                 original_price_display=d.original_price_display,
                 discount_pct=d.discount_pct,
                 review_note=(
-                    " • ".join(d.highlights[:2])
+                    " - ".join(d.highlights[:2])
                     if d.highlights
-                    else f"Đánh giá {d.rating}/5 ({d.sold_count} lượt bán) tại {d.shop_name or 'shop uy tín'}."
-                )
-                + (f" ({d.voucher_note})" if d.voucher_note else ""),
+                    else d.voucher_note or f"Đánh giá {d.rating}/5 tại {d.shop_name or d.source}."
+                ),
                 affiliate_url=d.affiliate_url,
             )
-            for d in deals
+            for d in deals[:2]
         ]
 
-        # Build crisp Telegram HTML digest (zero emojis)
+        lead_story = news_items[0] if news_items else None
+        lead_title = lead_story.title if lead_story else f"Chuyện đáng chú ý ngày {date_label}"
+        topic_tag = lead_story.category if lead_story else "Đời sống"
+        lead_deal = spotlights[0] if spotlights else None
+
+        threads_main = (
+            f"Đọc chuyện '{_truncate_clean(lead_title, 120)}' mà thấy đúng tâm lý nhiều người trẻ bây giờ.\n\n"
+            f"{_truncate_clean(lead_story.summary, 180) if lead_story and lead_story.summary else 'Nhiều thứ trên mạng nghe rất hay nhưng trải nghiệm thực tế lại khác hẳn.'}\n\n"
+            "Mọi người gặp tình huống tương tự ngoài đời thường xử lý kiểu nào?"
+        )
+
+        if lead_deal:
+            disc_txt = f", -{lead_deal.discount_pct}%" if lead_deal.discount_pct > 0 else ""
+            threads_reply = (
+                f"Tiện nói chuyện chọn đồ đáng tiền, món này đang có giá ổn: {_truncate_clean(lead_deal.title, 85)} "
+                f"({lead_deal.sale_price_display}{disc_txt}).\n"
+                f"{lead_deal.affiliate_url}\n\n"
+                f"Kênh tổng hợp deal chọn lọc và góc nhìn đời sống: {brand.telegram_invite_url}"
+            )
+        else:
+            threads_reply = f"Xem thêm các chủ đề và deal chọn lọc tại Telegram: {brand.telegram_invite_url}"
+
         tg_lines = [
             f"<b>{html.escape(brand.name)} — {html.escape(date_label)}</b>",
-            f"<i>{html.escape(brand.tagline)}</i>",
             "",
-            "<b>Tin đáng chú ý sáng nay</b>",
         ]
-        for idx, n in enumerate(email_news, start=1):
+        for idx, s in enumerate(stories[:3], start=1):
             tg_lines.append(
-                f"{idx}. <a href=\"{html.escape(n.url)}\"><b>{html.escape(n.title)}</b></a>\n"
-                f"{html.escape(_truncate_clean(n.summary, 160))}"
+                f"{idx}. <a href=\"{html.escape(s.url)}\"><b>{html.escape(s.title)}</b></a>\n"
+                f"{html.escape(_truncate_clean(s.summary, 150))}"
             )
-
         if spotlights:
-            tg_lines.extend(["", "<b>Deal lọc kỹ hôm nay</b>"])
+            tg_lines.extend(["", "<b>Gợi ý đáng tiền hôm nay</b>"])
             for sp in spotlights:
                 price_txt = f"<b>{html.escape(sp.sale_price_display)}</b>"
                 if sp.original_price_display:
@@ -303,55 +322,20 @@ class EditorAgent:
                 disc_part = f" (-{sp.discount_pct}%)" if sp.discount_pct > 0 else ""
                 tg_lines.append(
                     f"- <b>{html.escape(sp.title)}</b>\n"
-                    f"Giá: {price_txt}{disc_part} — <a href=\"{html.escape(sp.affiliate_url)}\">Xem sản phẩm</a>"
+                    f"Giá: {price_txt}{disc_part} — <a href=\"{html.escape(sp.affiliate_url)}\">Xem chi tiết</a>"
                 )
 
-        tg_lines.extend(
-            [
-                "",
-                f"Lưu kênh {html.escape(brand.telegram_handle)} để đọc bản tin ngắn mỗi sáng.",
-            ]
-        )
-
-        lead_news = news_items[0].title if news_items else f"Điểm tin công nghệ {date_label}"
-        lead_deal = spotlights[0] if spotlights else None
-
-        threads_main_lines = [f"Sáng {date_label} đọc tin tech mà thấy đáng suy ngẫm thật:"]
-        for item in news_items[:2]:
-            threads_main_lines.append(f"- {_truncate_clean(item.title, 110)}")
-        threads_main_lines.append("\nAnh em làm tech thấy xu hướng này đáng mừng hay đáng lo hơn?")
-        threads_main = "\n".join(threads_main_lines)
-
-        if lead_deal:
-            disc_txt = f", -{lead_deal.discount_pct}%" if lead_deal.discount_pct > 0 else ""
-            threads_reply = (
-                f"Tiện chuyện đồ setup, hôm nay có {_truncate_clean(lead_deal.title, 82)} "
-                f"giá {lead_deal.sale_price_display}{disc_txt}:\n"
-                f"{lead_deal.affiliate_url}\n\n"
-                f"Đọc bản tin công nghệ và kèo lọc mỗi sáng tại Telegram: {brand.telegram_invite_url}"
-            )
-        else:
-            threads_reply = (
-                f"Đọc trọn bộ bản tin sáng mỗi ngày tại Telegram {brand.telegram_handle}: "
-                f"{brand.telegram_invite_url}"
-            )
-
-        subject = f"{brand.name} ({date_label}): {_truncate_clean(lead_news, 60)}"
-        highlights = [_truncate_clean(n.title, 72) for n in news_items[:3]] or [_truncate_clean(brand.tagline, 72)]
-
+        highlights = [_truncate_clean(n.title, 70) for n in news_items[:3]] or [_truncate_clean(brand.tagline, 70)]
         return ContentPack(
-            newsletter_subject=subject[:115],
-            email_intro=(
-                f"Chào buổi sáng! Đây là tóm tắt nhanh {len(email_news)} chuyển động đáng chú ý nhất "
-                f"và {len(spotlights)} deal công nghệ đã được lọc kỹ hôm nay."
-            ),
-            email_news_items=email_news,
+            topic_tag=topic_tag,
+            post_title=_truncate_clean(lead_title, 115),
+            source_stories=stories,
             deal_spotlights=spotlights,
-            telegram_digest="\n".join(tg_lines),
             threads_main_post=threads_main,
             threads_reply_post=threads_reply,
-            card_headline=f"Bản tin sáng {date_label}",
-            card_subheadline=lead_news[:88],
+            telegram_post="\n".join(tg_lines),
+            card_headline=_truncate_clean(lead_title, 58),
+            card_subheadline=f"{brand.name} — {date_label}",
             card_highlights=highlights,
         )
 
@@ -362,10 +346,10 @@ class EditorAgent:
         news_items: list[NewsItem],
         deals: list[DealItem],
     ) -> ContentPack:
-        """Prevent LLM hallucinated prices/links and protect Threads organic reach."""
+        """Prevent hallucinated prices/links, strip emojis & comment-bait, protect Threads organic reach."""
         deal_map = {d.product_id: d for d in deals}
 
-        # 1. Force verified affiliate URLs & exact prices on all DealSpotlights
+        # 1. Force verified affiliate URLs & exact prices on DealSpotlights
         verified_spotlights: list[DealSpotlight] = []
         for idx, sp in enumerate(pack.deal_spotlights):
             matched = deal_map.get(sp.product_id)
@@ -377,33 +361,36 @@ class EditorAgent:
                 DealSpotlight(
                     product_id=matched.product_id,
                     title=matched.title,
-                    sale_price_display=matched.sale_price_display or sp.sale_price_display,
+                    sale_price_display=matched.sale_price_display or sp.sale_price_display or "Xem ưu đãi",
                     original_price_display=matched.original_price_display,
                     discount_pct=matched.discount_pct,
-                    review_note=sp.review_note,
+                    review_note=strip_emojis(sp.review_note),
                     affiliate_url=matched.affiliate_url,
                 )
             )
         if not verified_spotlights and deals:
-            for d in deals:
+            for d in deals[:2]:
                 verified_spotlights.append(
                     DealSpotlight(
                         product_id=d.product_id,
                         title=d.title,
-                        sale_price_display=d.sale_price_display or "Xem giá ưu đãi",
+                        sale_price_display=d.sale_price_display or "Xem ưu đãi",
                         original_price_display=d.original_price_display,
                         discount_pct=d.discount_pct,
-                        review_note=" • ".join(d.highlights[:2]) or d.voucher_note or d.shop_name,
+                        review_note=strip_emojis(" - ".join(d.highlights[:2]) or d.voucher_note or d.shop_name),
                         affiliate_url=d.affiliate_url,
                     )
                 )
         pack.deal_spotlights = verified_spotlights
 
-        # 2. Verify news URLs match scouted sources
+        # 2. Verify source URLs match scouted sources
         valid_news_urls = {n.url for n in news_items}
-        for idx, en in enumerate(pack.email_news_items):
-            if en.url not in valid_news_urls and idx < len(news_items):
-                en.url = news_items[idx].url
+        for idx, st in enumerate(pack.source_stories):
+            if valid_news_urls and st.url not in valid_news_urls and idx < len(news_items):
+                st.url = news_items[idx].url
+            st.title = strip_emojis(st.title)
+            st.summary = strip_emojis(st.summary)
+            st.angle_note = strip_emojis(st.angle_note)
 
         # 3. Strip emojis, external URLs & comment-bait lines from Threads main post
         cleaned_main = strip_emojis(THREADS_BAIT_LINE_RE.sub("", pack.threads_main_post))
@@ -416,43 +403,29 @@ class EditorAgent:
         # 4. Strip emojis & guarantee at least one verified deal affiliate link appears verbatim in Threads reply
         reply = strip_emojis(pack.threads_reply_post)
         if deals and not any(d.affiliate_url in reply for d in deals):
-            suffix = f"\n{deals[0].affiliate_url}"
+            lead = verified_spotlights[0] if verified_spotlights else deals[0]
+            suffix = f"\n{lead.affiliate_url}"
             reply = _truncate_clean(reply, 495 - len(suffix)) + suffix
         pack.threads_reply_post = _truncate_clean(reply, 495)
 
-        # 5. Strip emojis across Telegram, Email & Card text, escape bare &, and guarantee deal links exist
-        pack.telegram_digest = strip_emojis(pack.telegram_digest)
-        pack.newsletter_subject = _truncate_clean(strip_emojis(pack.newsletter_subject), 115)
-        pack.email_intro = strip_emojis(pack.email_intro)
+        # 5. Strip emojis across Telegram & Card text, escape bare &, and ensure at least 1 deal link exists
+        pack.topic_tag = strip_emojis(pack.topic_tag) or "Đời sống"
+        pack.post_title = _truncate_clean(strip_emojis(pack.post_title or pack.card_headline), 130)
+        pack.telegram_post = strip_emojis(pack.telegram_post)
         pack.card_headline = strip_emojis(pack.card_headline)
         pack.card_subheadline = strip_emojis(pack.card_subheadline)
         pack.card_highlights = [strip_emojis(h) for h in pack.card_highlights]
-        for en in pack.email_news_items:
-            en.title = strip_emojis(en.title)
-            en.summary = strip_emojis(en.summary)
-            en.why_it_matters = strip_emojis(en.why_it_matters)
-        for sp in pack.deal_spotlights:
-            sp.review_note = strip_emojis(sp.review_note)
 
-        pack.telegram_digest = re.sub(r"&(?!amp;|lt;|gt;|quot;|#\d+;|#x[0-9a-fA-F]+;)", "&amp;", pack.telegram_digest)
-        for d in deals:
-            if d.affiliate_url not in pack.telegram_digest:
-                pack.telegram_digest += (
-                    f"\n- <a href=\"{html.escape(d.affiliate_url)}\">"
-                    f"{html.escape(d.title[:65])} ({html.escape(d.sale_price_display)})</a>"
-                )
+        pack.telegram_post = re.sub(r"&(?!amp;|lt;|gt;|quot;|#\d+;|#x[0-9a-fA-F]+;)", "&amp;", pack.telegram_post)
+        featured_deals = verified_spotlights or []
+        if featured_deals and not any(sp.affiliate_url in pack.telegram_post for sp in featured_deals):
+            sp = featured_deals[0]
+            pack.telegram_post += (
+                f"\n\n- <a href=\"{html.escape(sp.affiliate_url)}\">"
+                f"{html.escape(sp.title[:70])} ({html.escape(sp.sale_price_display)})</a>"
+            )
 
         return pack
-
-    def render_email_html(self, pack: ContentPack, *, date_label: str) -> str:
-        template = self.jinja.get_template("newsletter.html")
-        return template.render(
-            subject=pack.newsletter_subject,
-            date_label=date_label,
-            brand=self.niche.brand,
-            sponsor=self.niche.publishing.sponsor,
-            pack=pack,
-        )
 
 
 def _truncate_clean(text: str, max_len: int) -> str:

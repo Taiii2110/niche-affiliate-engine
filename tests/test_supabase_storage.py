@@ -25,14 +25,14 @@ def test_create_storage_switches_between_sqlite_and_supabase(tmp_path) -> None:
 def test_supabase_storage_draft_crud_and_fake_discount() -> None:
     base = "https://demo-proj.supabase.co/rest/v1"
     pack = ContentPack(
-        newsletter_subject="Bản tin sáng",
-        email_intro="Chào sáng",
-        telegram_digest="<b>Tin sáng</b>",
-        threads_main_post="Góc nhìn AI sáng nay.",
+        topic_tag="Đời sống",
+        post_title="Chuyện tiêu dùng của người trẻ",
+        telegram_post="<b>Nhịp Trẻ Threads</b>",
+        threads_main_post="Góc nhìn đời sống hôm nay.",
         threads_reply_post="Deal ngon: https://s.shopee.vn/2VuT9USqL7",
-        card_headline="Bản tin sáng",
-        card_subheadline="Điểm tin công nghệ",
-        card_highlights=["Tin 1"],
+        card_headline="Chuyện tiêu dùng",
+        card_subheadline="Nhịp Trẻ Threads",
+        card_highlights=["Điểm 1"],
     )
 
     with respx.mock:
@@ -45,7 +45,7 @@ def test_supabase_storage_draft_crud_and_fake_discount() -> None:
                         "run_date": "2026-12-30",
                         "status": "pending",
                         "content_json": pack.model_dump(mode="json"),
-                        "email_html": "<html>ok</html>",
+                        "email_html": "",
                         "card_path": "",
                         "news_ids_json": ["n1"],
                         "deal_ids_json": ["d1"],
@@ -62,9 +62,9 @@ def test_supabase_storage_draft_crud_and_fake_discount() -> None:
         respx.post(f"{base}/price_history").mock(return_value=httpx.Response(201))
 
         storage = SupabaseStorage("https://demo-proj.supabase.co", "sb-secret")
-        draft = storage.save_draft("2026-12-30", pack, "<html>ok</html>", "", ["n1"], ["d1"])
+        draft = storage.save_draft("2026-12-30", pack, "", "", ["n1"], ["d1"])
         assert draft.id == 42
-        assert draft.content_pack.threads_main_post == "Góc nhìn AI sáng nay."
+        assert draft.content_pack.threads_main_post == "Góc nhìn đời sống hôm nay."
 
         inflated = DealItem(
             product_id="p1",

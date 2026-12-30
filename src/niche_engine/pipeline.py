@@ -1,4 +1,4 @@
-"""End-to-end morning pipeline orchestrating Agent 1 -> Agent 2 -> Media -> Approval -> Agent 3."""
+"""End-to-end Threads-first content pipeline: Agent 1 (Scout) -> Agent 2 (Editor) -> Approval -> Agent 3."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from niche_engine.config import AppSettings, NicheConfig, load_niche_config
 from niche_engine.integrations.link_inspector import inspect_affiliate_link
 from niche_engine.llm import GeminiRouter
 from niche_engine.media.card_generator import generate_morning_card
-from niche_engine.models import DraftRecord, PublishResult
+from niche_engine.models import DealItem, DraftRecord, PublishResult
 from niche_engine.storage import EngineStorage
 from niche_engine.supabase_storage import SupabaseStorage
 
@@ -33,6 +33,8 @@ def create_storage(settings: AppSettings) -> EngineStorage | SupabaseStorage:
 
 
 class MorningPipeline:
+    """Orchestrates diverse Threads & Telegram youth content creation and publishing."""
+
     def __init__(self, settings: AppSettings | None = None) -> None:
         self.settings = settings or AppSettings()
         self.niche: NicheConfig = load_niche_config(
@@ -54,7 +56,7 @@ class MorningPipeline:
             self.settings,
             self.storage,
             self.publisher,
-            on_trigger_morning=lambda: self.run_morning(dry_run=False, send_to_admin=False),
+            on_trigger_post=lambda topic: self.run_post(dry_run=False, send_to_admin=False, topic=topic),
             on_rerender_draft=self.rerender_draft_assets,
             on_regenerate_threads=self.regenerate_threads_for_draft,
             on_inspect_link=lambda url: inspect_affiliate_link(url, self.llm),
@@ -68,30 +70,29 @@ class MorningPipeline:
             now = datetime.now()
         return now.strftime("%Y-%m-%d"), now.strftime("%d/%m/%Y")
 
-    def run_morning(
+    def run_post(
         self,
         *,
         dry_run: bool = False,
         offline_llm: bool = False,
         send_to_admin: bool = True,
+        topic: str | None = None,
     ) -> DraftRecord:
         run_date, date_label = self._today_labels()
-        logger.info("=== Morning Pipeline Start (%s | dry_run=%s) ===", run_date, dry_run)
+        logger.info("=== Content Pipeline Start (%s | topic=%s | dry_run=%s) ===", run_date, topic or "auto", dry_run)
 
-        # Agent 1: Scout fresh news + verified deals
-        news_items = self.scout.scout_news(offline_llm=offline_llm)
+        news_items = self.scout.scout_news(offline_llm=offline_llm, topic=topic)
         deals = self.scout.scout_deals()
-        logger.info("Agent 1 Scout picked %d news items and %d deals.", len(news_items), len(deals))
+        logger.info("Agent 1 Scout picked %d stories and %d deals.", len(news_items), len(deals))
 
-        # Agent 2: Compose multi-channel ContentPack + Email HTML
-        pack, email_html = self.editor.create_content_pack(
+        pack = self.editor.create_content_pack(
             news_items=news_items,
             deals=deals,
             date_label=date_label,
+            topic=topic,
             offline_llm=offline_llm,
         )
 
-        # Save local preview bundle in output/YYYY-MM-DD/
         out_dir: Path = self.settings.resolve_path(self.settings.output_dir) / run_date
         out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -101,48 +102,49 @@ class MorningPipeline:
                 pack=pack,
                 brand=self.niche.brand,
                 date_label=date_label,
-                output_path=out_dir / "morning_card.png",
+                output_path=out_dir / "post_card.png",
             )
             card_path_str = str(card_path)
 
-        (out_dir / "newsletter_preview.html").write_text(email_html, encoding="utf-8")
-        (out_dir / "telegram_preview.html").write_text(pack.telegram_digest, encoding="utf-8")
-        (out_dir / "threads_preview.txt").write_text(
-            (
-                f"=== THREADS MAIN ({len(pack.threads_main_post)} chars | NO URLs) ===\n"
-                f"{pack.threads_main_post}\n\n"
-                f"=== THREADS REPLY ({len(pack.threads_reply_post)} chars | AFFILIATE + CTA) ===\n"
-                f"{pack.threads_reply_post}\n"
-            ),
-            encoding="utf-8",
-        )
-        (out_dir / "content_pack.json").write_text(
-            pack.model_dump_json(indent=2),
-            encoding="utf-8",
-        )
+        self._write_preview_files(out_dir, pack)
 
         draft = self.storage.save_draft(
             run_date=run_date,
             content_pack=pack,
-            email_html=email_html,
+            email_html="",
             card_path=card_path_str,
             news_ids=[n.item_id for n in news_items],
             deal_ids=[d.product_id for d in deals],
         )
 
-        # Push to Admin Telegram for 5-minute approval (unless dry_run)
         if not dry_run and send_to_admin and self.approval_bot.is_configured:
             self.approval_bot.send_draft_for_approval(draft)
             logger.info("Sent Draft #%d to Telegram Admin for approval.", draft.id)
 
         return draft
 
+    # Backward-compatible alias for scheduled tasks / scripts
+    def run_morning(
+        self,
+        *,
+        dry_run: bool = False,
+        offline_llm: bool = False,
+        send_to_admin: bool = True,
+        topic: str | None = None,
+    ) -> DraftRecord:
+        return self.run_post(
+            dry_run=dry_run,
+            offline_llm=offline_llm,
+            send_to_admin=send_to_admin,
+            topic=topic,
+        )
+
     def rerender_draft_assets(
         self,
         draft: DraftRecord,
         regenerate_card: bool = False,
-    ) -> tuple[str, str]:
-        """Re-render email HTML, preview files, and optionally PNG card after manual edits."""
+    ) -> str:
+        """Re-write preview files and optionally regenerate PNG card after manual edits."""
         try:
             dt = datetime.strptime(draft.run_date, "%Y-%m-%d")
             date_label = dt.strftime("%d/%m/%Y")
@@ -150,7 +152,6 @@ class MorningPipeline:
             date_label = draft.run_date
 
         pack = draft.content_pack
-        email_html = self.editor.render_email_html(pack, date_label=date_label)
         out_dir: Path = self.settings.resolve_path(self.settings.output_dir) / draft.run_date
         out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -160,12 +161,16 @@ class MorningPipeline:
                 pack=pack,
                 brand=self.niche.brand,
                 date_label=date_label,
-                output_path=out_dir / "morning_card.png",
+                output_path=out_dir / "post_card.png",
             )
             card_path_str = str(card_path)
 
-        (out_dir / "newsletter_preview.html").write_text(email_html, encoding="utf-8")
-        (out_dir / "telegram_preview.html").write_text(pack.telegram_digest, encoding="utf-8")
+        self._write_preview_files(out_dir, pack)
+        return card_path_str
+
+    @staticmethod
+    def _write_preview_files(out_dir: Path, pack) -> None:
+        (out_dir / "telegram_preview.html").write_text(pack.telegram_post, encoding="utf-8")
         (out_dir / "threads_preview.txt").write_text(
             (
                 f"=== THREADS MAIN ({len(pack.threads_main_post)} chars) ===\n"
@@ -179,28 +184,24 @@ class MorningPipeline:
             pack.model_dump_json(indent=2),
             encoding="utf-8",
         )
-        return email_html, card_path_str
 
     def regenerate_threads_for_draft(self, draft_id: int) -> DraftRecord:
-        """Rewrite Threads main + reply with a spicier angle using Gemini Helium."""
+        """Rewrite Threads main + reply with a fresher angle using Gemini Helium."""
         draft = self.storage.get_draft(draft_id)
         if not draft:
             raise ValueError(f"Không tìm thấy Draft #{draft_id}")
 
-        # Reconstruct deal list from spotlights so verified affiliate links are locked
-        deals = []
-        for sp in draft.content_pack.deal_spotlights:
-            from niche_engine.models import DealItem
-
-            deals.append(
-                DealItem(
-                    product_id=sp.product_id,
-                    source="curated_shopee",
-                    title=sp.title,
-                    discount_pct=sp.discount_pct,
-                    affiliate_url=sp.affiliate_url,
-                )
+        deals = [
+            DealItem(
+                product_id=sp.product_id,
+                source="curated",
+                title=sp.title,
+                discount_pct=sp.discount_pct,
+                voucher_note=sp.review_note,
+                affiliate_url=sp.affiliate_url,
             )
+            for sp in draft.content_pack.deal_spotlights
+        ]
         self._threads_rewrite_counter += 1
         new_main, new_reply = self.editor.regenerate_threads_only(
             existing_pack=draft.content_pack,
@@ -219,5 +220,5 @@ class MorningPipeline:
         draft = self.storage.get_draft(draft_id)
         if not draft:
             raise ValueError(f"Không tìm thấy Draft #{draft_id}")
-        targets = ["telegram", "threads", "email"] if target == "all" else [target]
+        targets = ["threads", "telegram"] if target == "all" else [target]
         return self.publisher.publish_targets(draft, targets)

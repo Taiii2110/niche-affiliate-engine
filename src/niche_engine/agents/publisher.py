@@ -1,12 +1,9 @@
-"""Agent 3 (Publisher): Publishes approved drafts to Telegram Channel, Threads (2-step), and Email."""
+"""Agent 3 (Publisher): Publishes approved drafts to Threads (2-step post+reply) and Telegram Channel."""
 
 from __future__ import annotations
 
 import logging
-import smtplib
 import time
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from pathlib import Path
 
 import httpx
@@ -44,31 +41,30 @@ class TelegramPublisher:
         http = client or httpx.Client(timeout=self.timeout)
         try:
             card_file = Path(draft.card_path) if draft.card_path else None
-            digest = draft.content_pack.telegram_digest
+            post_html = draft.content_pack.telegram_post
 
             if card_file and card_file.exists():
-                if len(digest) <= 1000:
+                if len(post_html) <= 1000:
                     with card_file.open("rb") as f:
                         resp = http.post(
                             f"{self.base_url}/sendPhoto",
                             data={
                                 "chat_id": self.channel_id,
-                                "caption": digest,
+                                "caption": post_html,
                                 "parse_mode": "HTML",
                             },
                             files={"photo": (card_file.name, f, "image/png")},
                         )
                     resp.raise_for_status()
                     msg_id = str(resp.json()["result"]["message_id"])
-                    return PublishResult(target="telegram", success=True, external_id=msg_id, detail="Sent photo+digest")
+                    return PublishResult(target="telegram", success=True, external_id=msg_id, detail="Sent photo+post")
 
-                # Digest > 1000 chars: send clean card photo first, then full HTML message
                 with card_file.open("rb") as f:
                     photo_resp = http.post(
                         f"{self.base_url}/sendPhoto",
                         data={
                             "chat_id": self.channel_id,
-                            "caption": f"☀️ <b>{draft.content_pack.card_headline}</b>\n{draft.content_pack.card_subheadline}",
+                            "caption": f"<b>{draft.content_pack.card_headline}</b>\n{draft.content_pack.card_subheadline}",
                             "parse_mode": "HTML",
                         },
                         files={"photo": (card_file.name, f, "image/png")},
@@ -79,7 +75,7 @@ class TelegramPublisher:
                 f"{self.base_url}/sendMessage",
                 json={
                     "chat_id": self.channel_id,
-                    "text": digest[:4096],
+                    "text": post_html[:4096],
                     "parse_mode": "HTML",
                     "disable_web_page_preview": True,
                 },
@@ -128,7 +124,6 @@ class ThreadsPublisher:
         http = client or httpx.Client(timeout=self.timeout)
         main_post_id = ""
         try:
-            # Step 1: Create, wait until FINISHED, & publish main post (no affiliate link -> max organic reach)
             main_creation_id = self._create_text_container(
                 http,
                 text=draft.content_pack.threads_main_post,
@@ -136,7 +131,6 @@ class ThreadsPublisher:
             self._wait_container_ready(http, main_creation_id, poll_interval=poll_interval_seconds)
             main_post_id = self._publish_container(http, main_creation_id, retry_delay=poll_interval_seconds)
 
-            # Step 2: Create, wait until FINISHED, & publish reply containing verified affiliate link + Telegram CTA
             reply_post_id = ""
             if draft.content_pack.threads_reply_post.strip():
                 if reply_delay_seconds > 0:
@@ -171,7 +165,6 @@ class ThreadsPublisher:
         poll_interval_seconds: float = 2.0,
         client: httpx.Client | None = None,
     ) -> str:
-        """Publish a reply onto an existing Threads post ID."""
         own_client = client is None
         http = client or httpx.Client(timeout=self.timeout)
         try:
@@ -209,7 +202,6 @@ class ThreadsPublisher:
         poll_interval: float = 2.0,
         max_attempts: int = 10,
     ) -> None:
-        """Poll Threads container status until FINISHED (URL previews take a few seconds)."""
         if poll_interval <= 0:
             return
         for attempt in range(max_attempts):
@@ -266,117 +258,11 @@ def _extract_meta_error(resp: httpx.Response) -> str:
     return resp.text[:300]
 
 
-class EmailPublisher:
-    """Sends HTML newsletter via Resend API (free 3,000/mo) or Gmail SMTP fallback."""
-
-    def __init__(self, settings: AppSettings, storage: EngineStorage, timeout: float = 20.0) -> None:
-        self.settings = settings
-        self.storage = storage
-        self.timeout = timeout
-
-    @property
-    def is_configured(self) -> bool:
-        if self.settings.email_provider == "resend":
-            return bool(self.settings.resend_api_key.strip() and self.settings.email_from.strip())
-        return bool(self.settings.smtp_username.strip() and self.settings.smtp_password.strip())
-
-    def publish(self, draft: DraftRecord, client: httpx.Client | None = None) -> PublishResult:
-        if not self.is_configured:
-            return PublishResult(
-                target="email",
-                success=False,
-                detail=f"Chưa cấu hình email provider '{self.settings.email_provider}' trong .env",
-            )
-
-        subscribers = self.storage.list_active_subscribers()
-        if not subscribers:
-            return PublishResult(
-                target="email",
-                success=False,
-                detail="Chưa có subscriber nào. Thêm bằng lệnh: niche-engine add-subscriber <email>",
-            )
-
-        subject = draft.content_pack.newsletter_subject
-        html_body = draft.email_html
-
-        if self.settings.email_provider == "resend":
-            return self._send_via_resend(subscribers, subject, html_body, client=client)
-        return self._send_via_smtp(subscribers, subject, html_body)
-
-    def _send_via_resend(
-        self,
-        subscribers: list[dict[str, str]],
-        subject: str,
-        html_body: str,
-        client: httpx.Client | None = None,
-    ) -> PublishResult:
-        own_client = client is None
-        http = client or httpx.Client(timeout=self.timeout)
-        sent_ids: list[str] = []
-        try:
-            for sub in subscribers:
-                resp = http.post(
-                    "https://api.resend.com/emails",
-                    headers={
-                        "Authorization": f"Bearer {self.settings.resend_api_key.strip()}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "from": self.settings.email_from,
-                        "to": [sub["email"]],
-                        "subject": subject,
-                        "html": html_body,
-                    },
-                )
-                resp.raise_for_status()
-                sent_ids.append(str(resp.json().get("id", "")))
-            return PublishResult(
-                target="email",
-                success=True,
-                external_id=",".join(sent_ids[:5]),
-                detail=f"Sent via Resend to {len(sent_ids)} subscriber(s)",
-            )
-        except Exception as exc:
-            logger.exception("Resend email send failed")
-            return PublishResult(target="email", success=False, detail=str(exc))
-        finally:
-            if own_client:
-                http.close()
-
-    def _send_via_smtp(
-        self,
-        subscribers: list[dict[str, str]],
-        subject: str,
-        html_body: str,
-    ) -> PublishResult:
-        try:
-            with smtplib.SMTP(self.settings.smtp_host, self.settings.smtp_port, timeout=self.timeout) as server:
-                server.starttls()
-                server.login(self.settings.smtp_username, self.settings.smtp_password)
-                for sub in subscribers:
-                    msg = MIMEMultipart("alternative")
-                    msg["Subject"] = subject
-                    msg["From"] = self.settings.email_from or self.settings.smtp_username
-                    msg["To"] = sub["email"]
-                    msg.attach(MIMEText(html_body, "html", "utf-8"))
-                    server.sendmail(msg["From"], [sub["email"]], msg.as_string())
-            return PublishResult(
-                target="email",
-                success=True,
-                external_id="smtp",
-                detail=f"Sent via SMTP to {len(subscribers)} subscriber(s)",
-            )
-        except Exception as exc:
-            logger.exception("SMTP email send failed")
-            return PublishResult(target="email", success=False, detail=str(exc))
-
-
 class PublisherOrchestrator:
     def __init__(self, settings: AppSettings, storage: EngineStorage) -> None:
         self.storage = storage
-        self.telegram = TelegramPublisher(settings.telegram_bot_token, settings.telegram_channel_id)
         self.threads = ThreadsPublisher(settings.threads_user_id, settings.threads_access_token)
-        self.email = EmailPublisher(settings, storage)
+        self.telegram = TelegramPublisher(settings.telegram_bot_token, settings.telegram_channel_id)
 
     def publish_targets(
         self,
@@ -387,12 +273,10 @@ class PublisherOrchestrator:
         any_success = False
 
         for target in targets:
-            if target == "telegram":
-                res = self.telegram.publish(draft)
-            elif target == "threads":
+            if target == "threads":
                 res = self.threads.publish(draft)
-            elif target == "email":
-                res = self.email.publish(draft)
+            elif target == "telegram":
+                res = self.telegram.publish(draft)
             else:
                 res = PublishResult(target=target, success=False, detail=f"Unknown target: {target}")
 

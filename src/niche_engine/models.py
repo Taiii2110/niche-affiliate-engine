@@ -1,4 +1,4 @@
-"""Domain models for News, Deals, Generated Content Packs, and Drafts."""
+"""Domain models for News/Trends, Multi-Platform Deals, Threads/Telegram Content Packs, and Drafts."""
 
 from __future__ import annotations
 
@@ -62,6 +62,7 @@ class NewsItem(BaseModel):
     title: str
     url: str
     source: str
+    category: str = "tong-hop"
     summary: str = ""
     lang: str = "vi"
     published_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -99,11 +100,11 @@ class DealItem(BaseModel):
         return format_vnd(self.original_price) if self.original_price > self.sale_price else ""
 
 
-class EmailNewsItem(BaseModel):
+class SourceStory(BaseModel):
     title: str
     url: str
     summary: str
-    why_it_matters: str
+    angle_note: str = ""
 
 
 class DealSpotlight(BaseModel):
@@ -111,19 +112,19 @@ class DealSpotlight(BaseModel):
     title: str
     sale_price_display: str
     original_price_display: str = ""
-    discount_pct: int
-    review_note: str
+    discount_pct: int = 0
+    review_note: str = ""
     affiliate_url: str
 
 
 class ContentPack(BaseModel):
-    newsletter_subject: str = Field(max_length=120)
-    email_intro: str
-    email_news_items: list[EmailNewsItem] = Field(default_factory=list)
+    topic_tag: str = "Đời sống"
+    post_title: str = Field(default="", max_length=140)
+    source_stories: list[SourceStory] = Field(default_factory=list)
     deal_spotlights: list[DealSpotlight] = Field(default_factory=list)
-    telegram_digest: str
     threads_main_post: str
     threads_reply_post: str
+    telegram_post: str
     card_headline: str
     card_subheadline: str
     card_highlights: list[str] = Field(default_factory=list)
@@ -134,7 +135,7 @@ class DraftRecord(BaseModel):
     run_date: str
     status: Literal["pending", "approved", "published", "rejected"] = "pending"
     content_pack: ContentPack
-    email_html: str
+    email_html: str = ""
     card_path: str = ""
     news_ids: list[str] = Field(default_factory=list)
     deal_ids: list[str] = Field(default_factory=list)

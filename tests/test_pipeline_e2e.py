@@ -48,7 +48,7 @@ def test_end_to_end_morning_pipeline_and_approval_bot(tmp_path: Path, monkeypatc
     assert Path(draft.card_path).exists()
 
     out_dir = tmp_path / "output" / draft.run_date
-    assert (out_dir / "newsletter_preview.html").exists()
+    assert not (out_dir / "newsletter_preview.html").exists()
     assert (out_dir / "telegram_preview.html").exists()
     assert (out_dir / "threads_preview.txt").exists()
     assert (out_dir / "content_pack.json").exists()
