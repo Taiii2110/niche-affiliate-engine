@@ -177,3 +177,26 @@ def test_telegram_manual_edit_flow_and_validation(tmp_path: Path, monkeypatch) -
             pipeline.approval_bot._handle_message(http, {"chat": {"id": 99999}, "text": "/cancel"})
             assert pipeline.approval_bot._pending_edit is None
 
+            # 5. /adddeal -> /deals -> /deldeal supports TikTok Shop & multi-platform affiliate links
+            pipeline.approval_bot._handle_message(
+                http,
+                {
+                    "chat": {"id": 99999},
+                    "text": "/adddeal https://vt.tiktok.com/ZSMdemo123/ | Tai nghe Soundcore R50i NC | 399000 | Giảm 40% TikTok Shop Mall",
+                },
+            )
+            saved_deals = pipeline.storage.list_curated_deals()
+            assert len(saved_deals) == 1
+            assert saved_deals[0].source == "curated_tiktokshop"
+            assert saved_deals[0].shop_name == "TikTok Shop"
+            assert saved_deals[0].sale_price == 399000
+            assert saved_deals[0].discount_pct == 40
+
+            pipeline.approval_bot._handle_message(http, {"chat": {"id": 99999}, "text": "/deals"})
+            pipeline.approval_bot._handle_message(
+                http,
+                {"chat": {"id": 99999}, "text": f"/deldeal {saved_deals[0].product_id}"},
+            )
+            assert pipeline.storage.list_curated_deals() == []
+
+

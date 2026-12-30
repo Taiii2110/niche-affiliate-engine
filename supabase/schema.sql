@@ -67,6 +67,22 @@ CREATE TABLE IF NOT EXISTS public.publish_logs (
 CREATE INDEX IF NOT EXISTS idx_publish_logs_draft_id
     ON public.publish_logs (draft_id);
 
+CREATE TABLE IF NOT EXISTS public.curated_deals (
+    product_id TEXT PRIMARY KEY,
+    platform TEXT NOT NULL DEFAULT 'direct',
+    title TEXT NOT NULL,
+    sale_price BIGINT NOT NULL DEFAULT 0,
+    original_price BIGINT NOT NULL DEFAULT 0,
+    discount_pct INT NOT NULL DEFAULT 0,
+    shop_name TEXT NOT NULL DEFAULT '',
+    voucher_note TEXT NOT NULL DEFAULT '',
+    affiliate_url TEXT NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_curated_deals_active
+    ON public.curated_deals (active, created_at DESC);
+
 -- Row Level Security enabled on all exposed public tables.
 -- Backend uses secret/service_role key (bypasses RLS); anon/authenticated remain locked down.
 ALTER TABLE public.seen_news ENABLE ROW LEVEL SECURITY;
@@ -75,3 +91,4 @@ ALTER TABLE public.published_deals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.drafts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.subscribers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.publish_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.curated_deals ENABLE ROW LEVEL SECURITY;

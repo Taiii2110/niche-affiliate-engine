@@ -356,6 +356,62 @@ class SupabaseStorage:
         )
         return [{"email": r["email"], "name": r.get("name") or ""} for r in (resp.json() or [])]
 
+    # --- Multi-platform custom deals (TikTok Shop, Shopee, Lazada, Tiki, SaaS, ...) ---
+
+    def add_curated_deal(self, deal: DealItem) -> None:
+        self._request(
+            "POST",
+            "curated_deals",
+            params={"on_conflict": "product_id"},
+            json_body={
+                "product_id": deal.product_id,
+                "platform": deal.source,
+                "title": deal.title,
+                "sale_price": deal.sale_price,
+                "original_price": deal.original_price,
+                "discount_pct": deal.discount_pct,
+                "shop_name": deal.shop_name,
+                "voucher_note": deal.voucher_note,
+                "affiliate_url": deal.affiliate_url,
+                "active": True,
+                "created_at": utc_now_iso(),
+            },
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+
+    def list_curated_deals(self) -> list[DealItem]:
+        resp = self._request(
+            "GET",
+            "curated_deals",
+            params={"select": "*", "active": "eq.true", "order": "created_at.desc"},
+        )
+        return [
+            DealItem(
+                product_id=str(r["product_id"]),
+                source=str(r.get("platform") or "curated_direct"),
+                title=str(r["title"]),
+                sale_price=int(r.get("sale_price") or 0),
+                original_price=int(r.get("original_price") or 0),
+                discount_pct=int(r.get("discount_pct") or 0),
+                rating=4.8,
+                sold_count=100,
+                shop_name=str(r.get("shop_name") or ""),
+                voucher_note=str(r.get("voucher_note") or ""),
+                affiliate_url=str(r["affiliate_url"]),
+            )
+            for r in (resp.json() or [])
+        ]
+
+    def deactivate_curated_deal(self, product_id: str) -> bool:
+        resp = self._request(
+            "PATCH",
+            "curated_deals",
+            params={"product_id": f"eq.{product_id}"},
+            json_body={"active": False},
+            prefer="return=representation",
+        )
+        return bool(resp.json())
+
     def get_stats(self) -> dict[str, Any]:
         return {
             "seen_news": self._count("seen_news"),

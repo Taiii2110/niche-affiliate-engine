@@ -34,6 +34,23 @@ def make_item_id(url: str) -> str:
     return hashlib.sha256(normalize_url(url).encode("utf-8")).hexdigest()[:16]
 
 
+def detect_affiliate_platform(url: str) -> tuple[str, str]:
+    """Return (source_code, human_platform_name) from any affiliate URL."""
+    host = urlparse(url.strip()).netloc.lower()
+    if "tiktok.com" in host:
+        return "curated_tiktokshop", "TikTok Shop"
+    if "shopee.vn" in host:
+        return "curated_shopee", "Shopee"
+    if "lazada.vn" in host:
+        return "curated_lazada", "Lazada"
+    if "tiki.vn" in host:
+        return "curated_tiki", "Tiki"
+    if "isclix.com" in host or "shorten.asia" in host or "accesstrade" in host:
+        return "curated_accesstrade", "AccessTrade"
+    clean_host = host.removeprefix("www.") or "Web"
+    return "curated_direct", clean_host
+
+
 def format_vnd(amount: int | float) -> str:
     if amount <= 0:
         return ""

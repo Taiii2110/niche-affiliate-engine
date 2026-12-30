@@ -13,7 +13,7 @@ import httpx
 
 from niche_engine.agents.publisher import PublisherOrchestrator
 from niche_engine.config import AppSettings
-from niche_engine.models import DraftRecord
+from niche_engine.models import DealItem, DraftRecord, detect_affiliate_platform, make_item_id
 from niche_engine.storage import EngineStorage
 
 logger = logging.getLogger(__name__)
@@ -336,10 +336,25 @@ class TelegramApprovalBot:
                 "🤖 <b>Niche Affiliate &amp; Newsletter Approval Bot</b>\n"
                 "• <code>/run</code> — Chạy ngay pipeline săn tin + lọc deal và gửi bản nháp\n"
                 "• <code>/latest</code> — Xem lại bản nháp mới nhất kèm nút duyệt\n"
-                "• <code>/edit</code> hoặc <code>/edit 10</code> — Chỉnh sửa thủ công bản nháp mới nhất (hoặc theo ID)\n"
+                "• <code>/edit</code> hoặc <code>/edit 10</code> — Chỉnh sửa thủ công bản nháp\n"
+                "• <code>/adddeal link | tên SP | giá | ghi chú</code> — Thêm link TikTok Shop, Shopee, Lazada, Tiki, SaaS vào kho chung Supabase\n"
+                "• <code>/deals</code> — Xem danh sách deal đa nền tảng đang có trong kho\n"
+                "• <code>/deldeal ID</code> — Gỡ deal đã hết hạn khỏi kho\n"
                 "• <code>/cancel</code> — Hủy thao tác chỉnh sửa đang mở\n"
                 "• <code>/stats</code> — Thống kê dữ liệu trong DB",
             )
+            return
+
+        if text.startswith("/adddeal"):
+            self._handle_add_deal(http, text)
+            return
+
+        if text.startswith("/deals"):
+            self._handle_list_deals(http)
+            return
+
+        if text.startswith("/deldeal"):
+            self._handle_delete_deal(http, text)
             return
 
         if text.startswith("/stats"):
@@ -392,6 +407,90 @@ class TelegramApprovalBot:
         # Non-command plain text: apply to active manual edit session if one is open
         if self._pending_edit:
             self._apply_manual_edit(http, text)
+
+    def _handle_add_deal(self, http: httpx.Client, text: str) -> None:
+        raw_body = text[len("/adddeal") :].strip()
+        if not raw_body or "|" not in raw_body:
+            self._send_admin_text(
+                http,
+                "📌 <b>Cách thêm link Affiliate đa nền tảng (TikTok Shop, Shopee, Lazada, Tiki, SaaS):</b>\n"
+                "<code>/adddeal https://vt.tiktok.com/... | Tên sản phẩm | 399000 | Ghi chú ưu đãi / điểm trừ</code>\n\n"
+                "<i>(Giá và ghi chú có thể để trống nếu là link chiến dịch/phần mềm.)</i>",
+            )
+            return
+
+        parts = [p.strip() for p in raw_body.split("|")]
+        url = parts[0]
+        title = parts[1] if len(parts) > 1 and parts[1] else ""
+        price_raw = re.sub(r"[^\d]", "", parts[2]) if len(parts) > 2 else ""
+        note = parts[3] if len(parts) > 3 else ""
+
+        if not url.startswith(("http://", "https://")) or not title:
+            self._send_admin_text(
+                http,
+                "⚠️ Cần có đủ <b>link hợp lệ (https://...)</b> và <b>tên sản phẩm</b> cách nhau bởi dấu <code>|</code>.",
+            )
+            return
+
+        source_code, platform_name = detect_affiliate_platform(url)
+        sale_price = int(price_raw) if price_raw else 0
+        pct_match = re.search(r"(\d{1,2})\s*%", note)
+        discount_pct = int(pct_match.group(1)) if pct_match else 0
+        pid = f"{source_code.replace('curated_', '')}-{make_item_id(url)[:10]}"
+
+        deal = DealItem(
+            product_id=pid,
+            source=source_code,
+            title=title,
+            sale_price=sale_price,
+            discount_pct=discount_pct,
+            rating=4.8,
+            sold_count=100,
+            shop_name=platform_name,
+            voucher_note=note,
+            affiliate_url=url,
+        )
+        self.storage.add_curated_deal(deal)
+        price_disp = deal.sale_price_display or "Theo trang ưu đãi"
+        self._send_admin_text(
+            http,
+            f"✅ Đã thêm deal <b>{html.escape(platform_name)}</b> vào kho chung!\n"
+            f"• <b>ID:</b> <code>{html.escape(pid)}</code>\n"
+            f"• <b>Sản phẩm:</b> {html.escape(title)}\n"
+            f"• <b>Giá:</b> {html.escape(price_disp)}\n"
+            f"• <b>Link:</b> {html.escape(url)}",
+        )
+
+    def _handle_list_deals(self, http: httpx.Client) -> None:
+        deals = self.storage.list_curated_deals()
+        if not deals:
+            self._send_admin_text(
+                http,
+                "Kho deal tùy chọn trên DB đang trống (hệ thống vẫn đang dùng file <code>curated_deals.json</code> và AccessTrade).\n"
+                "Dùng <code>/adddeal link | tên SP | giá | ghi chú</code> để thêm link TikTok Shop / Lazada / SaaS ngay!",
+            )
+            return
+        lines = [f"<b>📦 Kho deal đa nền tảng đang bật ({len(deals)}):</b>"]
+        for d in deals[:15]:
+            price_disp = d.sale_price_display or "Ưu đãi"
+            lines.append(
+                f"• <code>{html.escape(d.product_id)}</code> [{html.escape(d.shop_name or d.source)}] "
+                f"{html.escape(d.title[:55])} — <b>{html.escape(price_disp)}</b>"
+            )
+        lines.append("\nXóa deal hết hạn: <code>/deldeal &lt;ID&gt;</code>")
+        self._send_admin_text(http, "\n".join(lines))
+
+    def _handle_delete_deal(self, http: httpx.Client, text: str) -> None:
+        tokens = text.split(maxsplit=1)
+        if len(tokens) < 2 or not tokens[1].strip():
+            self._send_admin_text(http, "Cách dùng: <code>/deldeal &lt;ID&gt;</code> (xem ID bằng lệnh <code>/deals</code>).")
+            return
+        pid = tokens[1].strip()
+        ok = self.storage.deactivate_curated_deal(pid)
+        if ok:
+            self._send_admin_text(http, f"🗑️ Đã gỡ deal <code>{html.escape(pid)}</code> khỏi kho.")
+        else:
+            self._send_admin_text(http, f"⚠️ Không tìm thấy deal có ID <code>{html.escape(pid)}</code>.")
 
     def _send_edit_menu(self, http: httpx.Client, draft: DraftRecord) -> None:
         http.post(

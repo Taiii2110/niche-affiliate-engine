@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 import httpx
 
@@ -58,8 +59,12 @@ class AccessTradeClient:
         own_client = client is None
         http = client or httpx.Client(timeout=self.timeout)
         try:
+            first_call = True
             for domain in domains:
                 for cate in categories:
+                    if not first_call:
+                        time.sleep(1.1)
+                    first_call = False
                     try:
                         resp = http.get(
                             ACCESSTRADE_DATAFEEDS_URL,

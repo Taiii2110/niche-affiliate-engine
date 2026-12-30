@@ -90,6 +90,20 @@ class EngineStorage:
                     detail TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS curated_deals (
+                    product_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL DEFAULT 'direct',
+                    title TEXT NOT NULL,
+                    sale_price INTEGER NOT NULL DEFAULT 0,
+                    original_price INTEGER NOT NULL DEFAULT 0,
+                    discount_pct INTEGER NOT NULL DEFAULT 0,
+                    shop_name TEXT NOT NULL DEFAULT '',
+                    voucher_note TEXT NOT NULL DEFAULT '',
+                    affiliate_url TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -328,6 +342,72 @@ class EngineStorage:
                 "SELECT email, name FROM subscribers WHERE active = 1 ORDER BY subscribed_at ASC"
             ).fetchall()
             return [{"email": r["email"], "name": r["name"]} for r in rows]
+
+    # --- Multi-platform custom deals (TikTok Shop, Shopee, Lazada, Tiki, SaaS, ...) ---
+
+    def add_curated_deal(self, deal: DealItem) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO curated_deals (
+                    product_id, platform, title, sale_price, original_price,
+                    discount_pct, shop_name, voucher_note, affiliate_url, active, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                ON CONFLICT(product_id) DO UPDATE SET
+                    platform = excluded.platform,
+                    title = excluded.title,
+                    sale_price = excluded.sale_price,
+                    original_price = excluded.original_price,
+                    discount_pct = excluded.discount_pct,
+                    shop_name = excluded.shop_name,
+                    voucher_note = excluded.voucher_note,
+                    affiliate_url = excluded.affiliate_url,
+                    active = 1
+                """,
+                (
+                    deal.product_id,
+                    deal.source,
+                    deal.title,
+                    deal.sale_price,
+                    deal.original_price,
+                    deal.discount_pct,
+                    deal.shop_name,
+                    deal.voucher_note,
+                    deal.affiliate_url,
+                    utc_now_iso(),
+                ),
+            )
+
+    def list_curated_deals(self) -> list[DealItem]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM curated_deals WHERE active = 1 ORDER BY created_at DESC"
+            ).fetchall()
+        return [
+            DealItem(
+                product_id=r["product_id"],
+                source=r["platform"],
+                title=r["title"],
+                sale_price=int(r["sale_price"]),
+                original_price=int(r["original_price"]),
+                discount_pct=int(r["discount_pct"]),
+                rating=4.8,
+                sold_count=100,
+                shop_name=r["shop_name"],
+                voucher_note=r["voucher_note"],
+                affiliate_url=r["affiliate_url"],
+            )
+            for r in rows
+        ]
+
+    def deactivate_curated_deal(self, product_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE curated_deals SET active = 0 WHERE product_id = ?",
+                (product_id,),
+            )
+            return cur.rowcount > 0
 
     def get_stats(self) -> dict[str, Any]:
         with self._connect() as conn:

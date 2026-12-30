@@ -165,7 +165,10 @@ class ScoutAgent:
                     self.accesstrade.fetch_hot_offers(cfg.search_keywords, limit=50)
                 )
 
-        # Always load real hand-picked deals from local curated_deals.json (skip /demo- placeholders when live APIs exist)
+        # Always include cloud/DB custom deals (added via Telegram /adddeal — TikTok Shop, Shopee, Lazada, SaaS...)
+        raw_deals.extend(self.storage.list_curated_deals())
+
+        # Also load real hand-picked deals from local curated_deals.json (skip /demo- placeholders when live APIs exist)
         has_live_api = self.shopee.is_configured or self.accesstrade.is_configured
         local_path: Path = self.settings.resolve_path(cfg.local_deals_path)
         local_deals = load_local_deals(local_path)
@@ -227,11 +230,16 @@ class ScoutAgent:
                 timeout=12.0,
                 headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
             )
-            if resp.status_code >= 400:
-                return False
             final_host = urlparse(str(resp.url)).netloc.lower()
             # AccessTrade go.isclix.com returns an error page on its own host when a campaign isn't approved
             if "isclix.com" in final_host:
+                return False
+            # TikTok Shop / Lazada / some SaaS firewalls return 403 to non-browser clients even for valid live pages
+            if resp.status_code == 403 and any(
+                dom in final_host for dom in ("tiktok.com", "lazada.vn", "shopee.vn")
+            ):
+                return True
+            if resp.status_code >= 400:
                 return False
             head_snippet = resp.text[:600].lower()
             if "<title>404" in head_snippet or "not found" in head_snippet[:200]:

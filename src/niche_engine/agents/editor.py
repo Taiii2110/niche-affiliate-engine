@@ -141,10 +141,10 @@ class EditorAgent:
         )
         deals_block = "\n".join(
             (
-                f"{idx}. product_id={d.product_id} | {d.title}\n"
-                f"   Giá sale: {d.sale_price_display} | Giá gốc: {d.original_price_display or 'N/A'} | "
+                f"{idx}. product_id={d.product_id} | Nền tảng/Nguồn: {d.source} | {d.title}\n"
+                f"   Giá sale: {d.sale_price_display or 'Xem ưu đãi'} | Giá gốc: {d.original_price_display or 'N/A'} | "
                 f"Giảm: {d.discount_pct}% | Rating: {d.rating} | Đã bán: {d.sold_count}\n"
-                f"   Shop: {d.shop_name} | Voucher: {d.voucher_note}\n"
+                f"   Shop/Brand: {d.shop_name} | Voucher/Ghi chú: {d.voucher_note}\n"
                 f"   Highlights: {'; '.join(d.highlights) if d.highlights else 'N/A'}\n"
                 f"   Affiliate URL: {d.affiliate_url}"
             )
