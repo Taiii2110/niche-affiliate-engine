@@ -1,0 +1,257 @@
+"""Agent 1 (Scout): Collects, deduplicates, checks real price drops, and ranks items."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+import httpx
+from pydantic import BaseModel, Field
+
+from niche_engine.config import AppSettings, NicheConfig
+from niche_engine.integrations.accesstrade import AccessTradeClient
+from niche_engine.integrations.local_deals import load_local_deals
+from niche_engine.integrations.rss import fetch_rss_feed
+from niche_engine.integrations.shopee import ShopeeAffiliateClient
+from niche_engine.llm import GeminiRouter
+from niche_engine.models import DealItem, NewsItem
+from niche_engine.storage import EngineStorage
+
+logger = logging.getLogger(__name__)
+
+
+class RankedNewsPick(BaseModel):
+    item_id: str
+    score: float = Field(ge=0.0, le=10.0)
+    why_selected: str
+
+
+class NewsRankingResponse(BaseModel):
+    selected: list[RankedNewsPick] = Field(default_factory=list)
+
+
+class ScoutAgent:
+    """Agent 1: Scouts fresh niche news & verified deals, using Light LLM for cheap ranking."""
+
+    def __init__(
+        self,
+        settings: AppSettings,
+        niche: NicheConfig,
+        storage: EngineStorage,
+        llm: GeminiRouter,
+    ) -> None:
+        self.settings = settings
+        self.niche = niche
+        self.storage = storage
+        self.llm = llm
+        self.shopee = ShopeeAffiliateClient(settings.shopee_app_id, settings.shopee_secret)
+        self.accesstrade = AccessTradeClient(
+            settings.accesstrade_api_token,
+            utm_source=settings.accesstrade_utm_source,
+        )
+
+    def scout_news(self, *, offline_llm: bool = False) -> list[NewsItem]:
+        raw_items: list[NewsItem] = []
+        seen_batch: set[str] = set()
+
+        for feed in self.niche.news.rss_feeds:
+            fetched = fetch_rss_feed(
+                feed,
+                max_age_hours=self.niche.news.max_age_hours,
+                max_items=self.niche.news.max_items_to_fetch_per_feed,
+            )
+            for item in fetched:
+                if item.item_id in seen_batch:
+                    continue
+                if self.storage.is_news_published(item.item_id):
+                    continue
+                seen_batch.add(item.item_id)
+                item.score = self._heuristic_news_score(item)
+                raw_items.append(item)
+
+        if not raw_items:
+            logger.warning("ScoutAgent found 0 fresh unpublished news items.")
+            return []
+
+        self.storage.record_seen_news(raw_items)
+
+        # Keep top candidate pool before calling Light LLM (saves tokens!)
+        raw_items.sort(key=lambda x: x.score, reverse=True)
+        candidates = raw_items[: max(12, self.niche.news.target_digest_count * 3)]
+        target_n = self.niche.news.target_digest_count
+
+        if self.llm.is_enabled and not offline_llm and len(candidates) > target_n:
+            try:
+                return self._rank_news_with_light_llm(candidates, target_n)
+            except Exception as exc:
+                logger.warning("Light LLM news ranking failed, falling back to heuristics: %s", exc)
+
+        return candidates[:target_n]
+
+    def _heuristic_news_score(self, item: NewsItem) -> float:
+        text = f"{item.title} {item.summary}".lower()
+        boost = 0.0
+        for kw in self.niche.news.keywords_boost:
+            if kw.lower() in text:
+                boost += 0.6
+        summary_bonus = 0.3 if len(item.summary) >= 80 else 0.0
+        return round(item.score + boost + summary_bonus, 3)
+
+    def _rank_news_with_light_llm(
+        self,
+        candidates: list[NewsItem],
+        target_n: int,
+    ) -> list[NewsItem]:
+        catalog = "\n".join(
+            f"- id={it.item_id} | source={it.source} | title={it.title} | summary={it.summary[:180]}"
+            for it in candidates
+        )
+        prompt = (
+            f"Chọn đúng {target_n} tin đáng đọc nhất cho độc giả: {self.niche.persona.audience}.\n"
+            f"Ưu tiên tin có tính ứng dụng cao, mới mẻ, tránh trùng lặp chủ đề giữa các tin được chọn.\n"
+            f"Danh sách ứng viên:\n{catalog}"
+        )
+        ranked = self.llm.generate_structured(
+            tier="light",
+            system_instruction=(
+                "Bạn là biên tập viên lọc tin tức chuyên nghiệp. "
+                "Chỉ chọn item_id có trong danh sách đầu vào và trả JSON đúng schema."
+            ),
+            prompt=prompt,
+            response_model=NewsRankingResponse,
+            temperature=0.1,
+        )
+
+        by_id = {it.item_id: it for it in candidates}
+        picked: list[NewsItem] = []
+        for choice in ranked.selected:
+            item = by_id.get(choice.item_id)
+            if item and item not in picked:
+                item.score = choice.score
+                item.why_selected = choice.why_selected
+                picked.append(item)
+            if len(picked) >= target_n:
+                break
+
+        if len(picked) < target_n:
+            for item in candidates:
+                if item not in picked:
+                    picked.append(item)
+                if len(picked) >= target_n:
+                    break
+
+        return picked
+
+    def scout_deals(self) -> list[DealItem]:
+        raw_deals: list[DealItem] = []
+        cfg = self.niche.deals
+
+        if self.shopee.is_configured:
+            raw_deals.extend(
+                self.shopee.search_hot_deals(cfg.search_keywords, limit_per_keyword=4)
+            )
+        if self.accesstrade.is_configured:
+            raw_deals.extend(
+                self.accesstrade.fetch_datafeed_products(
+                    domains=cfg.accesstrade_domains,
+                    categories=cfg.accesstrade_categories,
+                    keywords=cfg.search_keywords,
+                    limit=50,
+                )
+            )
+            if len(raw_deals) < cfg.target_deal_count:
+                raw_deals.extend(
+                    self.accesstrade.fetch_hot_offers(cfg.search_keywords, limit=50)
+                )
+
+        # Always load real hand-picked deals from local curated_deals.json (skip /demo- placeholders when live APIs exist)
+        has_live_api = self.shopee.is_configured or self.accesstrade.is_configured
+        local_path: Path = self.settings.resolve_path(cfg.local_deals_path)
+        local_deals = load_local_deals(local_path)
+        if has_live_api:
+            local_deals = [d for d in local_deals if "/demo-" not in d.affiliate_url]
+        raw_deals.extend(local_deals)
+
+        filtered: list[DealItem] = []
+        seen_ids: set[str] = set()
+
+        for deal in raw_deals:
+            if deal.product_id in seen_ids:
+                continue
+            seen_ids.add(deal.product_id)
+
+            if self.storage.is_deal_in_cooldown(deal.product_id, cfg.deal_cooldown_days):
+                continue
+
+            real_discount, is_fake = self.storage.record_deal_price(deal)
+            deal.real_discount_pct = real_discount
+            deal.is_fake_discount_risk = is_fake
+
+            is_curated = deal.source.startswith("curated")
+            if not is_curated and deal.discount_pct < cfg.min_discount_pct:
+                continue
+            if deal.rating > 0 and deal.rating < cfg.min_rating:
+                continue
+            if deal.sold_count > 0 and deal.sold_count < cfg.min_sold:
+                continue
+
+            deal.score = self._score_deal(deal) + (8.0 if is_curated else 0.0)
+            filtered.append(deal)
+
+        filtered.sort(key=lambda d: d.score, reverse=True)
+
+        # Verify target product URLs actually respond HTTP 200 before picking final deals
+        if cfg.verify_live_urls and has_live_api:
+            verified: list[DealItem] = []
+            for deal in filtered:
+                if self._is_target_url_live(deal.affiliate_url):
+                    verified.append(deal)
+                else:
+                    logger.info("Skipping dead/unavailable deal URL: %s", deal.title[:60])
+                if len(verified) >= cfg.target_deal_count:
+                    break
+            return verified
+
+        return filtered[: cfg.target_deal_count]
+
+    @staticmethod
+    def _is_target_url_live(affiliate_url: str) -> bool:
+        """Verify the ACTUAL affiliate redirect URL resolves cleanly to a live merchant page."""
+        if "/demo-" in affiliate_url:
+            return False
+        try:
+            resp = httpx.get(
+                affiliate_url,
+                follow_redirects=True,
+                timeout=12.0,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+            )
+            if resp.status_code >= 400:
+                return False
+            final_host = urlparse(str(resp.url)).netloc.lower()
+            # AccessTrade go.isclix.com returns an error page on its own host when a campaign isn't approved
+            if "isclix.com" in final_host:
+                return False
+            head_snippet = resp.text[:600].lower()
+            if "<title>404" in head_snippet or "not found" in head_snippet[:200]:
+                return False
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _score_deal(deal: DealItem) -> float:
+        effective_discount = (
+            deal.real_discount_pct if deal.real_discount_pct is not None else deal.discount_pct
+        )
+        score = (
+            min(effective_discount, 60) * 0.45
+            + min(deal.commission_pct, 20) * 1.1
+            + deal.rating * 3.0
+            + min(deal.sold_count, 5000) / 500.0
+            + (4.0 if deal.is_mall else 0.0)
+        )
+        if deal.is_fake_discount_risk:
+            score -= 25.0
+        return round(score, 2)

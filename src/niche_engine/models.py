@@ -1,0 +1,133 @@
+"""Domain models for News, Deals, Generated Content Packs, and Drafts."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime, timezone
+from typing import Literal
+from urllib.parse import urlparse, urlunparse
+
+from pydantic import BaseModel, Field
+
+
+def normalize_url(url: str) -> str:
+    """Strip fragments and noisy tracking params for stable deduplication."""
+    parsed = urlparse(url.strip())
+    clean_query_parts = [
+        part
+        for part in parsed.query.split("&")
+        if part and not part.lower().startswith(("utm_", "fbclid=", "gclid=", "ref="))
+    ]
+    return urlunparse(
+        (
+            parsed.scheme.lower() or "https",
+            parsed.netloc.lower(),
+            parsed.path.rstrip("/") or "/",
+            "",
+            "&".join(clean_query_parts),
+            "",
+        )
+    )
+
+
+def make_item_id(url: str) -> str:
+    return hashlib.sha256(normalize_url(url).encode("utf-8")).hexdigest()[:16]
+
+
+def format_vnd(amount: int | float) -> str:
+    if amount <= 0:
+        return ""
+    return f"{int(round(amount)):,}".replace(",", ".") + "đ"
+
+
+class NewsItem(BaseModel):
+    item_id: str
+    title: str
+    url: str
+    source: str
+    summary: str = ""
+    lang: str = "vi"
+    published_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    score: float = 0.0
+    why_selected: str = ""
+
+
+class DealItem(BaseModel):
+    product_id: str
+    source: str
+    title: str
+    category: str = ""
+    original_price: int = 0
+    sale_price: int = 0
+    discount_pct: int = 0
+    real_discount_pct: int | None = None
+    is_fake_discount_risk: bool = False
+    commission_pct: float = 0.0
+    rating: float = 0.0
+    sold_count: int = 0
+    shop_name: str = ""
+    is_mall: bool = False
+    affiliate_url: str
+    image_url: str = ""
+    voucher_note: str = ""
+    highlights: list[str] = Field(default_factory=list)
+    score: float = 0.0
+
+    @property
+    def sale_price_display(self) -> str:
+        return format_vnd(self.sale_price)
+
+    @property
+    def original_price_display(self) -> str:
+        return format_vnd(self.original_price) if self.original_price > self.sale_price else ""
+
+
+class EmailNewsItem(BaseModel):
+    title: str
+    url: str
+    summary: str
+    why_it_matters: str
+
+
+class DealSpotlight(BaseModel):
+    product_id: str
+    title: str
+    sale_price_display: str
+    original_price_display: str = ""
+    discount_pct: int
+    review_note: str
+    affiliate_url: str
+
+
+class ContentPack(BaseModel):
+    newsletter_subject: str = Field(max_length=120)
+    email_intro: str
+    email_news_items: list[EmailNewsItem] = Field(default_factory=list)
+    deal_spotlights: list[DealSpotlight] = Field(default_factory=list)
+    telegram_digest: str
+    threads_main_post: str
+    threads_reply_post: str
+    card_headline: str
+    card_subheadline: str
+    card_highlights: list[str] = Field(default_factory=list)
+
+
+class DraftRecord(BaseModel):
+    id: int
+    run_date: str
+    status: Literal["pending", "approved", "published", "rejected"] = "pending"
+    content_pack: ContentPack
+    email_html: str
+    card_path: str = ""
+    news_ids: list[str] = Field(default_factory=list)
+    deal_ids: list[str] = Field(default_factory=list)
+    admin_message_id: int | None = None
+    published_targets: list[str] = Field(default_factory=list)
+    created_at: str = ""
+
+
+class PublishResult(BaseModel):
+    target: str
+    success: bool
+    external_id: str = ""
+    detail: str = ""

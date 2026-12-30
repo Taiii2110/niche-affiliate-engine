@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import respx
+
+from niche_engine.config import AppSettings
+from niche_engine.models import NewsItem
+from niche_engine.pipeline import MorningPipeline
+
+
+def test_end_to_end_morning_pipeline_and_approval_bot(tmp_path: Path, monkeypatch) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(repo_root)
+
+    fake_news = [
+        NewsItem(
+            item_id="e2e-1",
+            title="Google cập nhật Gemini API Free Tier cho lập trình viên",
+            url="https://ai.google.dev/news/1",
+            source="TechCrunch AI",
+            summary="Giúp xây dựng các agent tự động tiết kiệm chi phí.",
+        ),
+        NewsItem(
+            item_id="e2e-2",
+            title="Xu hướng bàn làm việc tối giản 2026",
+            url="https://vnexpress.net/setup-2026",
+            source="VnExpress Số Hóa",
+            summary="Góc setup gọn nhẹ kết hợp đèn màn hình và sạc GaN.",
+        ),
+    ]
+    monkeypatch.setattr("niche_engine.agents.scout.fetch_rss_feed", lambda *a, **kw: fake_news)
+
+    settings = AppSettings(
+        _env_file=None,
+        database_path=str(tmp_path / "engine.db"),
+        output_dir=str(tmp_path / "output"),
+        telegram_bot_token="botXYZ",
+        telegram_admin_chat_id="99999",
+        telegram_channel_id="@PublicChannel",
+    )
+    pipeline = MorningPipeline(settings=settings)
+    draft = pipeline.run_morning(dry_run=True, offline_llm=True)
+
+    assert draft.id == 1
+    assert draft.status == "pending"
+    assert Path(draft.card_path).exists()
+
+    out_dir = tmp_path / "output" / draft.run_date
+    assert (out_dir / "newsletter_preview.html").exists()
+    assert (out_dir / "telegram_preview.html").exists()
+    assert (out_dir / "threads_preview.txt").exists()
+    assert (out_dir / "content_pack.json").exists()
+
+    # Simulate Admin clicking 'pub:telegram:1' on Telegram approval bot
+    with respx.mock:
+        respx.post("https://api.telegram.org/botbotXYZ/answerCallbackQuery").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        respx.post("https://api.telegram.org/botbotXYZ/sendPhoto").mock(
+            return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 888}})
+        )
+        respx.post("https://api.telegram.org/botbotXYZ/sendMessage").mock(
+            return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 889}})
+        )
+
+        with httpx.Client() as http:
+            # Unauthorized user must be blocked
+            pipeline.approval_bot._handle_callback(
+                http,
+                {
+                    "id": "cb_bad",
+                    "data": "pub:telegram:1",
+                    "message": {"chat": {"id": 11111}},
+                },
+            )
+            assert pipeline.storage.get_draft(1).status == "pending"  # type: ignore[union-attr]
+
+            # Authorized admin approves Telegram publish
+            pipeline.approval_bot._handle_callback(
+                http,
+                {
+                    "id": "cb_ok",
+                    "data": "pub:telegram:1",
+                    "message": {"chat": {"id": 99999}},
+                },
+            )
+
+    updated = pipeline.storage.get_draft(1)
+    assert updated is not None
+    assert updated.status == "published"
+    assert "telegram" in updated.published_targets
+    assert pipeline.storage.is_news_published("e2e-1") is True
+
+
+def test_telegram_manual_edit_flow_and_validation(tmp_path: Path, monkeypatch) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(repo_root)
+
+    fake_news = [
+        NewsItem(
+            item_id="edit-1",
+            title="Tin AI mới sáng nay",
+            url="https://ai.google.dev/news/edit-1",
+            source="TechCrunch AI",
+            summary="Tóm tắt ngắn.",
+        )
+    ]
+    monkeypatch.setattr("niche_engine.agents.scout.fetch_rss_feed", lambda *a, **kw: fake_news)
+
+    settings = AppSettings(
+        _env_file=None,
+        database_path=str(tmp_path / "engine.db"),
+        output_dir=str(tmp_path / "output"),
+        telegram_bot_token="botXYZ",
+        telegram_admin_chat_id="99999",
+        telegram_channel_id="@PublicChannel",
+    )
+    pipeline = MorningPipeline(settings=settings)
+    draft = pipeline.run_morning(dry_run=True, offline_llm=True)
+
+    with respx.mock:
+        respx.post("https://api.telegram.org/botbotXYZ/answerCallbackQuery").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        respx.post("https://api.telegram.org/botbotXYZ/sendPhoto").mock(
+            return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 901}})
+        )
+        respx.post("https://api.telegram.org/botbotXYZ/sendMessage").mock(
+            return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 902}})
+        )
+
+        with httpx.Client() as http:
+            # 1. Admin clicks "Chỉnh sửa thủ công" -> "Sửa Threads Main"
+            pipeline.approval_bot._handle_callback(
+                http,
+                {"id": "cb1", "data": f"editmenu:{draft.id}", "message": {"chat": {"id": 99999}}},
+            )
+            pipeline.approval_bot._handle_callback(
+                http,
+                {"id": "cb2", "data": f"edit:threads_main_post:{draft.id}", "message": {"chat": {"id": 99999}}},
+            )
+            assert pipeline.approval_bot._pending_edit == {
+                "draft_id": draft.id,
+                "field": "threads_main_post",
+            }
+
+            # 2. Over-limit message (>500 chars) is rejected and keeps edit session open
+            pipeline.approval_bot._handle_message(
+                http,
+                {"chat": {"id": 99999}, "text": "a" * 520},
+            )
+            assert pipeline.approval_bot._pending_edit is not None
+
+            # 3. Valid manual edit saves to SQLite, updates preview file, and clears edit state
+            new_threads = "Bản Threads tự chỉnh tay siêu gọn, đúng gu sáng nay!"
+            pipeline.approval_bot._handle_message(
+                http,
+                {"chat": {"id": 99999}, "text": new_threads},
+            )
+            assert pipeline.approval_bot._pending_edit is None
+
+            refreshed = pipeline.storage.get_draft(draft.id)
+            assert refreshed is not None
+            assert refreshed.content_pack.threads_main_post == new_threads
+            assert new_threads in (tmp_path / "output" / draft.run_date / "threads_preview.txt").read_text(
+                encoding="utf-8"
+            )
+
+            # 4. /cancel exits an active edit cleanly
+            pipeline.approval_bot._handle_callback(
+                http,
+                {"id": "cb3", "data": f"edit:card_headline:{draft.id}", "message": {"chat": {"id": 99999}}},
+            )
+            assert pipeline.approval_bot._pending_edit is not None
+            pipeline.approval_bot._handle_message(http, {"chat": {"id": 99999}, "text": "/cancel"})
+            assert pipeline.approval_bot._pending_edit is None
+
