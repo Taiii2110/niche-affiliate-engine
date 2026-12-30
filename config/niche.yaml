@@ -46,6 +46,23 @@ news:
     - "bàn phím"
     - "sức khỏe"
     - "khởi nghiệp"
+    - "skincare"
+    - "làm đẹp"
+    - "da"
+    - "tóc"
+    - "trang điểm"
+    - "nhà cửa"
+    - "decor"
+    - "nội thất"
+    - "phòng ngủ"
+    - "dinh dưỡng"
+    - "giảm cân"
+    - "ngủ"
+    - "tập gym"
+    - "smartphone"
+    - "iPhone"
+    - "Samsung"
+    - "gadget"
   rss_feeds:
     - name: "Kenh14"
       url: "https://kenh14.vn/rss/home.rss"
@@ -77,6 +94,146 @@ news:
       category: "cong-nghe"
       lang: "vi"
       weight: 1.2
+    - name: "VnExpress Số hóa"
+      url: "https://vnexpress.net/rss/so-hoa.rss"
+      category: "cong-nghe"
+      lang: "vi"
+      weight: 1.3
+    - name: "Genk"
+      url: "https://genk.vn/rss/home.rss"
+      category: "cong-nghe"
+      lang: "vi"
+      weight: 1.25
+    - name: "Genk Mobile"
+      url: "https://genk.vn/rss/mobile.rss"
+      category: "cong-nghe"
+      lang: "vi"
+      weight: 1.2
+    - name: "Tinhte"
+      url: "https://tinhte.vn/rss"
+      category: "cong-nghe"
+      lang: "vi"
+      weight: 1.25
+    - name: "Zing Công nghệ"
+      url: "https://znews.vn/rss/cong-nghe.rss"
+      category: "cong-nghe"
+      lang: "vi"
+      weight: 1.2
+    - name: "Dân Trí Công nghệ"
+      url: "https://dantri.com.vn/rss/cong-nghe.rss"
+      category: "cong-nghe"
+      lang: "vi"
+      weight: 1.15
+    - name: "Thanh Niên Công nghệ"
+      url: "https://thanhnien.vn/rss/cong-nghe.rss"
+      category: "cong-nghe"
+      lang: "vi"
+      weight: 1.15
+    - name: "Tuổi Trẻ Nhịp sống số"
+      url: "https://tuoitre.vn/rss/nhip-song-so.rss"
+      category: "cong-nghe"
+      lang: "vi"
+      weight: 1.15
+    - name: "The Verge"
+      url: "https://www.theverge.com/rss/index.xml"
+      category: "cong-nghe"
+      lang: "en"
+      weight: 0.9
+    - name: "VnExpress Sức khỏe"
+      url: "https://vnexpress.net/rss/suc-khoe.rss"
+      category: "suc-khoe"
+      lang: "vi"
+      weight: 1.3
+    - name: "Sức khỏe & Đời sống"
+      url: "https://suckhoedoisong.vn/rss/home.rss"
+      category: "suc-khoe"
+      lang: "vi"
+      weight: 1.2
+    - name: "Zing Sức khỏe"
+      url: "https://znews.vn/rss/suc-khoe.rss"
+      category: "suc-khoe"
+      lang: "vi"
+      weight: 1.2
+    - name: "Dân Trí Sức khỏe"
+      url: "https://dantri.com.vn/rss/suc-khoe.rss"
+      category: "suc-khoe"
+      lang: "vi"
+      weight: 1.15
+    - name: "Thanh Niên Sức khỏe"
+      url: "https://thanhnien.vn/rss/suc-khoe.rss"
+      category: "suc-khoe"
+      lang: "vi"
+      weight: 1.15
+    - name: "Tuổi Trẻ Sức khỏe"
+      url: "https://tuoitre.vn/rss/suc-khoe.rss"
+      category: "suc-khoe"
+      lang: "vi"
+      weight: 1.15
+    - name: "Healthline"
+      url: "https://www.healthline.com/rss/health-news"
+      category: "suc-khoe"
+      lang: "en"
+      weight: 0.9
+    - name: "Kenh14 Beauty & Fashion"
+      url: "https://kenh14.vn/rss/beauty-fashion.rss"
+      category: "lam-dep"
+      lang: "vi"
+      weight: 1.35
+    - name: "Allure"
+      url: "https://www.allure.com/feed/rss"
+      category: "lam-dep"
+      lang: "en"
+      weight: 0.9
+    - name: "VnExpress Gia đình"
+      url: "https://vnexpress.net/rss/gia-dinh.rss"
+      category: "decor"
+      lang: "vi"
+      weight: 1.1
+    - name: "VnExpress Bất động sản"
+      url: "https://vnexpress.net/rss/bat-dong-san.rss"
+      category: "decor"
+      lang: "vi"
+      weight: 1.1
+    - name: "Tuổi Trẻ Nhà đất"
+      url: "https://tuoitre.vn/rss/nha-dat.rss"
+      category: "decor"
+      lang: "vi"
+      weight: 1.1
+    - name: "Dân Trí Bất động sản"
+      url: "https://dantri.com.vn/rss/bat-dong-san.rss"
+      category: "decor"
+      lang: "vi"
+      weight: 1.0
+    - name: "Dezeen"
+      url: "https://www.dezeen.com/feed/"
+      category: "decor"
+      lang: "en"
+      weight: 0.9
+    - name: "Apartment Therapy"
+      url: "https://www.apartmenttherapy.com/main.rss"
+      category: "decor"
+      lang: "en"
+      weight: 1.0
+    - name: "Design Milk"
+      url: "https://design-milk.com/feed/"
+      category: "decor"
+      lang: "en"
+      weight: 0.9
+    - name: "Kenh14 Đời sống"
+      url: "https://kenh14.vn/rss/doi-song.rss"
+      category: "doi-song"
+      lang: "vi"
+      weight: 1.1
+    - name: "Dân Trí Đời sống"
+      url: "https://dantri.com.vn/rss/doi-song.rss"
+      category: "doi-song"
+      lang: "vi"
+      weight: 1.1
+    - name: "Kiến Thức"
+      url: "https://kienthuc.net.vn/rss/home.rss"
+      category: "doi-song"
+      lang: "vi"
+      weight: 1.0
 
 deals:
   target_deal_count: 8

@@ -65,6 +65,7 @@ class ThreadsPipeline:
             on_rerender_draft=self.rerender_draft_assets,
             on_regenerate_threads=self.regenerate_threads_for_draft,
             on_inspect_link=lambda url: inspect_affiliate_link(url, self.llm),
+            on_chat=self.chat_with_assistant,
         )
 
     def _today_labels(self) -> tuple[str, str]:
@@ -167,6 +168,50 @@ class ThreadsPipeline:
         assert updated_draft is not None
         self.rerender_draft_assets(updated_draft)
         return updated_draft
+
+    def chat_with_assistant(self, message: str, history: list[tuple[str, str]]) -> str:
+        """Respond to natural free-form Telegram messages using Gemini with live draft & deal context."""
+        if not self.llm.is_enabled:
+            return (
+                "Chưa có GEMINI_API_KEY nên chưa chat tự do được. "
+                "Bạn vẫn dùng được các lệnh /menu, /run, /latest, /deals hoặc dán link sản phẩm nha."
+            )
+
+        latest = self.storage.get_latest_draft()
+        if latest:
+            draft_ctx = (
+                f"Bản nháp mới nhất (Draft #{latest.id}, ngày {latest.run_date}, chủ đề {latest.content_pack.topic_tag}):\n"
+                f"- Threads Main: {latest.content_pack.threads_main_post}\n"
+                f"- Threads Reply: {latest.content_pack.threads_reply_post}"
+            )
+        else:
+            draft_ctx = "Chưa có bản nháp nào."
+
+        deals = self.storage.list_curated_deals()[:10]
+        if deals:
+            deals_ctx = "\n".join(
+                f"- {d.title} ({d.sale_price_display or 'Ưu đãi'}) | {d.affiliate_url}"
+                for d in deals
+            )
+        else:
+            deals_ctx = "(Chưa có deal riêng trong DB)"
+
+        system_instruction = (
+            f"Bạn là trợ lý AI riêng trên Telegram cho hệ thống nội dung & Affiliate '{self.niche.brand.name}' "
+            f"(trọng tâm Threads Việt Nam: công nghệ, sức khỏe, làm đẹp, decor, đời sống).\n"
+            "Trả lời bằng tiếng Việt tự nhiên, gọn gàng, đi thẳng vào ý, thân thiện như cộng sự làm content.\n"
+            "Bạn có thể: trò chuyện, brainstorm ý tưởng, viết/viết lại bài Threads theo yêu cầu "
+            "(ngắn gọn đời thường 70-220 ký tự, không văn mẫu AI, không emoji nếu viết bài Threads), "
+            "gợi ý cách gài link affiliate tự nhiên, hoặc giải đáp mọi câu hỏi.\n"
+            "Nếu người dùng muốn tạo bài tự động từ tin RSS hôm nay hay mở bảng điều khiển, nhắc nhẹ họ có thể dùng /menu hoặc /run.\n\n"
+            f"NGỮ CẢNH HIỆN TẠI:\n{draft_ctx}\n\n"
+            f"KHO DEAL ĐANG CÓ:\n{deals_ctx}"
+        )
+        return self.llm.chat_reply(
+            system_instruction=system_instruction,
+            history=history,
+            message=message,
+        )
 
     def publish_draft(self, draft_id: int, target: str = "threads") -> list[PublishResult]:
         draft = self.storage.get_draft(draft_id)

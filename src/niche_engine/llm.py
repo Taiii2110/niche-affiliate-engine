@@ -123,6 +123,60 @@ class GeminiRouter:
         assert last_exc is not None
         raise last_exc
 
+    def chat_reply(
+        self,
+        *,
+        system_instruction: str,
+        history: list[tuple[str, str]],
+        message: str,
+        temperature: float = 0.7,
+    ) -> str:
+        """Free-form conversational reply for the Telegram assistant with short turn history."""
+        if not self._client:
+            raise RuntimeError("GEMINI_API_KEY is not configured.")
+
+        from google.genai import types
+
+        contents: list[types.Content] = []
+        for role, text in history[-16:]:
+            api_role = "model" if role == "model" else "user"
+            contents.append(types.Content(role=api_role, parts=[types.Part.from_text(text=text)]))
+        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=message)]))
+
+        last_exc: Exception | None = None
+        for model_name, _ in self._candidate_models("smart"):
+            for attempt in range(2):
+                try:
+                    logger.info("Gemini chat -> %s (attempt %d)", model_name, attempt + 1)
+                    cfg_kwargs: dict = {
+                        "system_instruction": system_instruction,
+                        "temperature": temperature,
+                    }
+                    if "helium" in model_name.lower() or "3." in model_name:
+                        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="LOW")
+                    response = self._client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=types.GenerateContentConfig(**cfg_kwargs),
+                    )
+                    self.usage_stats["smart_calls"] += 1
+                    reply = (response.text or "").strip()
+                    if reply:
+                        return reply
+                    raise RuntimeError("Empty response from Gemini.")
+                except Exception as exc:
+                    last_exc = exc
+                    msg = str(exc)
+                    is_transient = "503" in msg or "UNAVAILABLE" in msg or "429" in msg
+                    logger.warning("Chat model %s failed (attempt %d): %s", model_name, attempt + 1, msg[:160])
+                    if is_transient and attempt == 0:
+                        time.sleep(2.0)
+                        continue
+                    break
+
+        assert last_exc is not None
+        raise last_exc
+
 
 def _extract_json_object(text: str) -> dict:
     """Safely extract JSON even if wrapped in markdown fences."""
