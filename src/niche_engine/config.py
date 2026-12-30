@@ -20,8 +20,6 @@ class RSSFeedConfig(BaseModel):
 class BrandConfig(BaseModel):
     name: str = "Nhịp Trẻ Threads"
     tagline: str = "Chuyện đời sống, công sở, xu hướng giới trẻ và đồ đáng tiền mỗi ngày"
-    telegram_handle: str = "@techpulsesang_vn"
-    telegram_invite_url: str = "https://t.me/techpulsesang_vn"
     threads_handle: str = "@hoanghieu7074"
     language: str = "vi"
 
@@ -55,7 +53,6 @@ class DealsConfig(BaseModel):
 
 class PublishingConfig(BaseModel):
     threads_link_in_reply: bool = True
-    generate_visual_card: bool = True
 
 
 class NicheConfig(BaseModel):
@@ -80,10 +77,9 @@ class AppSettings(BaseSettings):
     gemini_smart_model: str = "gemini-4-helium"
     gemini_smart_thinking_level: str = "MEDIUM"
 
-    # Telegram Bot & Channel
+    # Private Telegram Control Bot (admin chat only — no public channel)
     telegram_bot_token: str = ""
     telegram_admin_chat_id: str = ""
-    telegram_channel_id: str = ""
 
     # Affiliate providers
     shopee_app_id: str = ""
@@ -91,7 +87,7 @@ class AppSettings(BaseSettings):
     accesstrade_api_token: str = ""
     accesstrade_utm_source: str = "nhip_tre_threads"
 
-    # Threads Graph API
+    # Threads Graph API (primary & sole publishing channel)
     threads_user_id: str = ""
     threads_access_token: str = ""
 

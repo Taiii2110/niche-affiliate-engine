@@ -1,10 +1,9 @@
-"""Agent 3 (Publisher): Publishes approved drafts to Threads (2-step post+reply) and Telegram Channel."""
+"""Agent 3 (Publisher): Publishes approved 2-step posts (main + affiliate reply) to Threads Graph API."""
 
 from __future__ import annotations
 
 import logging
 import time
-from pathlib import Path
 
 import httpx
 
@@ -13,82 +12,6 @@ from niche_engine.models import DraftRecord, PublishResult
 from niche_engine.storage import EngineStorage
 
 logger = logging.getLogger(__name__)
-
-
-class TelegramPublisher:
-    def __init__(self, bot_token: str, channel_id: str, timeout: float = 20.0) -> None:
-        self.bot_token = bot_token.strip()
-        self.channel_id = channel_id.strip()
-        self.timeout = timeout
-
-    @property
-    def is_configured(self) -> bool:
-        return bool(self.bot_token and self.channel_id)
-
-    @property
-    def base_url(self) -> str:
-        return f"https://api.telegram.org/bot{self.bot_token}"
-
-    def publish(self, draft: DraftRecord, client: httpx.Client | None = None) -> PublishResult:
-        if not self.is_configured:
-            return PublishResult(
-                target="telegram",
-                success=False,
-                detail="Thiếu TELEGRAM_BOT_TOKEN hoặc TELEGRAM_CHANNEL_ID trong .env",
-            )
-
-        own_client = client is None
-        http = client or httpx.Client(timeout=self.timeout)
-        try:
-            card_file = Path(draft.card_path) if draft.card_path else None
-            post_html = draft.content_pack.telegram_post
-
-            if card_file and card_file.exists():
-                if len(post_html) <= 1000:
-                    with card_file.open("rb") as f:
-                        resp = http.post(
-                            f"{self.base_url}/sendPhoto",
-                            data={
-                                "chat_id": self.channel_id,
-                                "caption": post_html,
-                                "parse_mode": "HTML",
-                            },
-                            files={"photo": (card_file.name, f, "image/png")},
-                        )
-                    resp.raise_for_status()
-                    msg_id = str(resp.json()["result"]["message_id"])
-                    return PublishResult(target="telegram", success=True, external_id=msg_id, detail="Sent photo+post")
-
-                with card_file.open("rb") as f:
-                    photo_resp = http.post(
-                        f"{self.base_url}/sendPhoto",
-                        data={
-                            "chat_id": self.channel_id,
-                            "caption": f"<b>{draft.content_pack.card_headline}</b>\n{draft.content_pack.card_subheadline}",
-                            "parse_mode": "HTML",
-                        },
-                        files={"photo": (card_file.name, f, "image/png")},
-                    )
-                    photo_resp.raise_for_status()
-
-            msg_resp = http.post(
-                f"{self.base_url}/sendMessage",
-                json={
-                    "chat_id": self.channel_id,
-                    "text": post_html[:4096],
-                    "parse_mode": "HTML",
-                    "disable_web_page_preview": True,
-                },
-            )
-            msg_resp.raise_for_status()
-            msg_id = str(msg_resp.json()["result"]["message_id"])
-            return PublishResult(target="telegram", success=True, external_id=msg_id, detail="Published to Telegram channel")
-        except Exception as exc:
-            logger.exception("Telegram publish failed")
-            return PublishResult(target="telegram", success=False, detail=str(exc))
-        finally:
-            if own_client:
-                http.close()
 
 
 class ThreadsPublisher:
@@ -262,7 +185,6 @@ class PublisherOrchestrator:
     def __init__(self, settings: AppSettings, storage: EngineStorage) -> None:
         self.storage = storage
         self.threads = ThreadsPublisher(settings.threads_user_id, settings.threads_access_token)
-        self.telegram = TelegramPublisher(settings.telegram_bot_token, settings.telegram_channel_id)
 
     def publish_targets(
         self,
@@ -275,8 +197,6 @@ class PublisherOrchestrator:
         for target in targets:
             if target == "threads":
                 res = self.threads.publish(draft)
-            elif target == "telegram":
-                res = self.telegram.publish(draft)
             else:
                 res = PublishResult(target=target, success=False, detail=f"Unknown target: {target}")
 

@@ -1,4 +1,4 @@
-"""Telegram Human-in-the-Loop (HITL) control bot for Threads-first diverse youth content & deals."""
+"""Private Telegram control bot for Threads-only diverse youth content, manual editing & auto link deals."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import html
 import logging
 import re
 import time
-from pathlib import Path
 from typing import Callable
 
 import httpx
@@ -25,8 +24,8 @@ BOT_COMMANDS: list[dict[str, str]] = [
     {"command": "adddeal", "description": "Dán link để tự trích tên, giá & ghi chú"},
     {"command": "deals", "description": "Xem danh sách deal đa nền tảng trong kho"},
     {"command": "deldeal", "description": "Gỡ deal hết hạn khỏi kho (/deldeal ID)"},
-    {"command": "edit", "description": "Chỉnh sửa thủ công bài viết trước khi đăng"},
-    {"command": "stats", "description": "Xem thống kê nội dung, deal & lượt đăng"},
+    {"command": "edit", "description": "Chỉnh sửa thủ công bài Threads trước khi đăng"},
+    {"command": "stats", "description": "Xem thống kê bài viết, deal & lượt đăng"},
     {"command": "cancel", "description": "Hủy thao tác đang mở"},
 ]
 
@@ -40,16 +39,6 @@ EDITABLE_FIELDS: dict[str, dict[str, object]] = {
         "label": "Threads Reply (bình luận gắn link)",
         "max_len": 500,
         "hint": "Tối đa 500 ký tự. Chuyển mạch tự nhiên sang deal + link affiliate.",
-    },
-    "telegram_post": {
-        "label": "Bài Telegram Channel",
-        "max_len": 4000,
-        "hint": "Hỗ trợ HTML cơ bản của Telegram (<b>, <i>, <a href=\"...\">).",
-    },
-    "card_headline": {
-        "label": "Tiêu đề Ảnh Card (1080×1080)",
-        "max_len": 90,
-        "hint": "Tối đa 90 ký tự. Sau khi sửa bot sẽ tự vẽ lại ảnh thẻ PNG.",
     },
 }
 
@@ -70,7 +59,7 @@ TOPIC_LABELS: dict[str, str] = {
 
 
 class TelegramApprovalBot:
-    """Control bot for diverse Threads content generation, manual editing, and auto link deals."""
+    """Private admin Telegram remote for generating, editing, and publishing Threads posts."""
 
     def __init__(
         self,
@@ -78,7 +67,7 @@ class TelegramApprovalBot:
         storage: EngineStorage,
         publisher: PublisherOrchestrator,
         on_trigger_post: Callable[[str | None], DraftRecord] | None = None,
-        on_rerender_draft: Callable[[DraftRecord, bool], str] | None = None,
+        on_rerender_draft: Callable[[DraftRecord], None] | None = None,
         on_regenerate_threads: Callable[[int], DraftRecord] | None = None,
         on_inspect_link: Callable[[str], tuple[DealItem, bool]] | None = None,
         timeout: float = 35.0,
@@ -130,7 +119,7 @@ class TelegramApprovalBot:
         return {
             "inline_keyboard": [
                 [
-                    {"text": "Tạo bài tự động (/run)", "callback_data": "cmd:run"},
+                    {"text": "Tạo bài Threads tự động", "callback_data": "cmd:run"},
                     {"text": "Bản nháp mới nhất", "callback_data": "cmd:latest"},
                 ],
                 [
@@ -175,18 +164,15 @@ class TelegramApprovalBot:
         return {
             "inline_keyboard": [
                 [
-                    {"text": "Đăng Threads", "callback_data": f"pub:threads:{draft_id}"},
-                    {"text": "Đăng Threads + Telegram", "callback_data": f"pub:all:{draft_id}"},
+                    {"text": "Đăng lên Threads", "callback_data": f"pub:threads:{draft_id}"},
+                    {"text": "Viết lại góc khác", "callback_data": f"regen_threads:{draft_id}"},
                 ],
                 [
-                    {"text": "Chỉ Telegram", "callback_data": f"pub:telegram:{draft_id}"},
-                    {"text": "Viết lại Threads", "callback_data": f"regen_threads:{draft_id}"},
+                    {"text": "Sửa Threads Main", "callback_data": f"edit:threads_main_post:{draft_id}"},
+                    {"text": "Sửa Threads Reply", "callback_data": f"edit:threads_reply_post:{draft_id}"},
                 ],
                 [
-                    {"text": "Chỉnh sửa thủ công", "callback_data": f"editmenu:{draft_id}"},
                     {"text": "Menu chính", "callback_data": "cmd:menu"},
-                ],
-                [
                     {"text": "Bỏ qua", "callback_data": f"reject:{draft_id}"},
                 ],
             ]
@@ -198,10 +184,6 @@ class TelegramApprovalBot:
                 [
                     {"text": "Sửa Threads Main", "callback_data": f"edit:threads_main_post:{draft_id}"},
                     {"text": "Sửa Threads Reply", "callback_data": f"edit:threads_reply_post:{draft_id}"},
-                ],
-                [
-                    {"text": "Sửa bài Telegram", "callback_data": f"edit:telegram_post:{draft_id}"},
-                    {"text": "Sửa Tiêu đề Ảnh", "callback_data": f"edit:card_headline:{draft_id}"},
                 ],
                 [
                     {"text": "Quay lại duyệt đăng", "callback_data": f"back:{draft_id}"},
@@ -220,15 +202,15 @@ class TelegramApprovalBot:
                 json={
                     "chat_id": self.admin_chat_id,
                     "text": (
-                        "<b>BẢNG ĐIỀU KHIỂN THREADS &amp; AFFILIATE</b>\n\n"
+                        "<b>BẢNG ĐIỀU KHIỂN THREADS AFFILIATE</b>\n\n"
                         "Chọn chủ đề tạo bài nhanh bên dưới hoặc dùng nút <b>Menu (/)</b> góc trái:\n"
                         "- <code>/run</code> — Tự chọn trend hot nhất hôm nay để viết bài Threads\n"
                         "- <code>/run du-lich</code> (hoặc <code>gioi-tre</code>, <code>doi-song</code>, <code>cong-so</code>, <code>giai-tri</code>, <code>cong-nghe</code>)\n"
-                        "- <code>/latest</code> — Xem bản nháp mới nhất để duyệt đăng\n"
+                        "- <code>/latest</code> — Xem bản nháp mới nhất để duyệt đăng lên Threads\n"
                         "- <code>/adddeal &lt;link&gt;</code> — Dán link bất kỳ để tự trích tên, giá &amp; ghi chú\n"
                         "- <code>/deals</code> — Xem kho deal đa nền tảng đang bật\n"
                         "- <code>/deldeal &lt;ID&gt;</code> — Gỡ deal đã hết hạn\n"
-                        "- <code>/edit</code> — Sửa thủ công bài viết trước khi đăng\n"
+                        "- <code>/edit</code> — Sửa thủ công Threads Main / Reply\n"
                         "- <code>/stats</code> — Thống kê hoạt động"
                     ),
                     "parse_mode": "HTML",
@@ -252,30 +234,8 @@ class TelegramApprovalBot:
         http = client or httpx.Client(timeout=self.timeout)
         try:
             pack = draft.content_pack
-            card_file = Path(draft.card_path) if draft.card_path else None
-            if card_file and card_file.exists():
-                with card_file.open("rb") as f:
-                    http.post(
-                        f"{self.base_url}/sendPhoto",
-                        data={
-                            "chat_id": self.admin_chat_id,
-                            "caption": f"Preview Card — Draft #{draft.id} ({pack.topic_tag} | {draft.run_date})",
-                        },
-                        files={"photo": (card_file.name, f, "image/png")},
-                    )
-
-            http.post(
-                f"{self.base_url}/sendMessage",
-                json={
-                    "chat_id": self.admin_chat_id,
-                    "text": f"<b>[PREVIEW TELEGRAM — DRAFT #{draft.id}]</b>\n\n{pack.telegram_post}"[:4096],
-                    "parse_mode": "HTML",
-                    "disable_web_page_preview": True,
-                },
-            )
-
             threads_preview = (
-                f"<b>[PREVIEW THREADS — DRAFT #{draft.id} | Chủ đề: {html.escape(pack.topic_tag)}]</b>\n\n"
+                f"<b>[THREADS DRAFT #{draft.id} | Chủ đề: {html.escape(pack.topic_tag)}]</b>\n\n"
                 f"<b>Threads Main ({len(pack.threads_main_post)} ký tự):</b>\n"
                 f"{html.escape(pack.threads_main_post)}\n\n"
                 f"<b>Threads Reply ({len(pack.threads_reply_post)} ký tự):</b>\n"
@@ -304,7 +264,7 @@ class TelegramApprovalBot:
         if not self.is_configured:
             raise RuntimeError("Cần cấu hình TELEGRAM_BOT_TOKEN và TELEGRAM_ADMIN_CHAT_ID trong .env")
 
-        logger.info("Approval bot polling started for admin chat %s...", self.admin_chat_id)
+        logger.info("Control bot polling started for admin chat %s...", self.admin_chat_id)
         offset = 0
         with httpx.Client(timeout=self.timeout) as http:
             self.register_bot_commands(client=http)
@@ -320,7 +280,7 @@ class TelegramApprovalBot:
                         offset = max(offset, int(upd["update_id"]) + 1)
                         self._handle_update(http, upd)
                 except KeyboardInterrupt:
-                    logger.info("Approval bot stopped by user.")
+                    logger.info("Control bot stopped by user.")
                     break
                 except Exception as exc:
                     logger.warning("Polling error: %s", exc)
@@ -495,7 +455,6 @@ class TelegramApprovalBot:
             return
 
         if action == "pub" and len(parts) == 3:
-            target_key = parts[1]
             draft_id = int(parts[2])
             self._clear_interactive_state()
             draft = self.storage.get_draft(draft_id)
@@ -503,9 +462,8 @@ class TelegramApprovalBot:
                 self._answer_cb(http, cb_id, "Không tìm thấy draft.")
                 return
 
-            targets = ["threads", "telegram"] if target_key == "all" else [target_key]
-            self._answer_cb(http, cb_id, f"Đang đăng Draft #{draft_id} -> {', '.join(targets)}...")
-            results = self.publisher.publish_targets(draft, targets)
+            self._answer_cb(http, cb_id, f"Đang đăng Draft #{draft_id} lên Threads...")
+            results = self.publisher.publish_targets(draft, ["threads"])
 
             lines = [f"<b>Kết quả đăng Draft #{draft_id}:</b>"]
             for r in results:
@@ -622,7 +580,7 @@ class TelegramApprovalBot:
             f"- Mốc giá đã theo dõi: {st['tracked_price_points']}\n"
             f"- Deal trong kho DB / đã đăng: {custom_deals} / {st['published_deals']}\n"
             f"- Drafts (tổng / chờ duyệt): {st['drafts_total']} / {st['drafts_pending']}\n"
-            f"- Lượt xuất bản thành công: {st['publish_success']}",
+            f"- Lượt đăng Threads thành công: {st['publish_success']}",
         )
 
     def _handle_add_deal(self, http: httpx.Client, text: str) -> None:
@@ -858,15 +816,7 @@ class TelegramApprovalBot:
             self._send_admin_text(http, f"Không tìm thấy Draft #{draft_id}.")
             return
 
-        cleaned_value = new_text
-        if field_name == "telegram_post":
-            cleaned_value = re.sub(
-                r"&(?!amp;|lt;|gt;|quot;|#\d+;|#x[0-9a-fA-F]+;)",
-                "&amp;",
-                new_text,
-            )
-
-        updated_pack = draft.content_pack.model_copy(update={field_name: cleaned_value})
+        updated_pack = draft.content_pack.model_copy(update={field_name: new_text})
         updated_draft = self.storage.update_draft_content(draft_id, updated_pack)
         if not updated_draft:
             self._pending_edit = None
@@ -874,19 +824,13 @@ class TelegramApprovalBot:
             return
 
         if self.on_rerender_draft:
-            regen_card = field_name == "card_headline"
-            new_card_path = self.on_rerender_draft(updated_draft, regen_card)
-            updated_draft = self.storage.update_draft_content(
-                draft_id,
-                updated_draft.content_pack,
-                card_path=new_card_path,
-            ) or updated_draft
+            self.on_rerender_draft(updated_draft)
 
         self._pending_edit = None
         self._send_admin_text(
             http,
             f"Đã cập nhật <b>{html.escape(str(meta['label']))}</b> cho <b>Draft #{draft_id}</b> "
-            f"({len(cleaned_value)} ký tự). Bản xem trước mới nhất:",
+            f"({len(new_text)} ký tự). Bản xem trước mới nhất:",
         )
         self.send_draft_for_approval(updated_draft, client=http)
 

@@ -61,7 +61,6 @@ def test_guardrails_block_hallucinated_price_strip_bait_and_emojis() -> None:
                 affiliate_url="https://fake-phishing-link.invalid",
             )
         ],
-        telegram_post="<b>☀️ Bài Telegram</b> quên chèn link & có emoji.",
         threads_main_post=(
             "❌ Cuối năm lắm chiêu lừa đặt vé giá rẻ quá 🔥.\n"
             "✅ Cứ đặt qua kênh uy tín cho lành https://s.shopee.vn/leaked-url\n\n"
@@ -69,9 +68,6 @@ def test_guardrails_block_hallucinated_price_strip_bait_and_emojis() -> None:
             "Link dưới bình luận nhé 👇"
         ),
         threads_reply_post="👉 Bình luận nhưng quên gắn link 🔥.",
-        card_headline="☀️ Cảnh báo lừa đảo",
-        card_subheadline="Nhịp Trẻ Threads",
-        card_highlights=["🔥 Tin 1"],
     )
 
     fixed = editor.enforce_guardrails(hallucinated, news_items=news, deals=deals)
@@ -88,14 +84,13 @@ def test_guardrails_block_hallucinated_price_strip_bait_and_emojis() -> None:
     for bad_icon in ("❌", "✅", "🔥", "👇", "👉", "☀️", "✨"):
         assert bad_icon not in fixed.threads_main_post
         assert bad_icon not in fixed.threads_reply_post
-        assert bad_icon not in fixed.telegram_post
+        assert bad_icon not in fixed.post_title
+        assert bad_icon not in fixed.deal_spotlights[0].review_note
 
     assert "https://s.shopee.vn/REAL-AFF-LINK" in fixed.threads_reply_post
-    assert "https://s.shopee.vn/REAL-AFF-LINK" in fixed.telegram_post
-    assert "&amp;" in fixed.telegram_post
 
 
-def test_offline_editor_composes_clean_threads_and_telegram_pack() -> None:
+def test_offline_editor_composes_clean_threads_pack() -> None:
     editor = _make_editor()
     news = [
         NewsItem(
@@ -129,6 +124,5 @@ def test_offline_editor_composes_clean_threads_and_telegram_pack() -> None:
     assert pack.topic_tag == "doi-song"
     assert "https://" not in pack.threads_main_post
     assert "https://vt.tiktok.com/ZSMtest/" in pack.threads_reply_post
-    assert "https://vt.tiktok.com/ZSMtest/" in pack.telegram_post
     assert len(pack.threads_main_post) <= 500
     assert len(pack.threads_reply_post) <= 500

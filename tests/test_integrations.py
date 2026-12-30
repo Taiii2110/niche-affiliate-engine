@@ -1,21 +1,17 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 
 import httpx
 import respx
-from PIL import Image
 
-from niche_engine.agents.publisher import TelegramPublisher, ThreadsPublisher
-from niche_engine.config import BrandConfig
+from niche_engine.agents.publisher import ThreadsPublisher
 from niche_engine.integrations.accesstrade import ACCESSTRADE_OFFERS_URL, AccessTradeClient
 from niche_engine.integrations.shopee import SHOPEE_GRAPHQL_URL, ShopeeAffiliateClient
-from niche_engine.media.card_generator import generate_morning_card
 from niche_engine.models import ContentPack, DealSpotlight, DraftRecord
 
 
-def _sample_draft(card_path: str = "") -> DraftRecord:
+def _sample_draft() -> DraftRecord:
     return DraftRecord(
         id=1,
         run_date="2026-12-30",
@@ -34,18 +30,9 @@ def _sample_draft(card_path: str = "") -> DraftRecord:
                     affiliate_url="https://s.shopee.vn/2VuT9USqL7",
                 )
             ],
-            telegram_post="<b>Nhịp Trẻ Threads</b>\nDeal: https://s.shopee.vn/2VuT9USqL7",
             threads_main_post="Cuối năm nhiều người trẻ chọn tiết kiệm đi chơi thay vì mua đồ theo trend. Mọi người thấy sao?",
             threads_reply_post="Tiện đi chơi cần sạc dự phòng giá mềm 149k Mall: https://s.shopee.vn/2VuT9USqL7",
-            card_headline="Chuyện chi tiêu người trẻ",
-            card_subheadline="Nhịp Trẻ Threads — 30/12/2026",
-            card_highlights=[
-                "Ưu tiên trải nghiệm du lịch thay vì mua theo trend",
-                "Cách giữ ngân sách cuối năm đỡ hụt ví",
-                "Gợi ý sạc dự phòng 20.000mAh Mall 149k",
-            ],
         ),
-        card_path=card_path,
     )
 
 
@@ -143,26 +130,3 @@ def test_threads_two_step_publish_attaches_reply() -> None:
         assert create_route.call_count == 2
         second_body = create_route.calls[1].request.content.decode("utf-8")
         assert "reply_to_id=post_main_1" in second_body
-
-
-def test_telegram_publisher_and_card_generation(tmp_path: Path) -> None:
-    card_path = generate_morning_card(
-        pack=_sample_draft().content_pack,
-        brand=BrandConfig(),
-        date_label="30/12/2026",
-        output_path=tmp_path / "card.png",
-    )
-    assert card_path.exists()
-    with Image.open(card_path) as im:
-        assert im.size == (1080, 1080)
-
-    draft = _sample_draft(card_path=str(card_path))
-
-    tg = TelegramPublisher(bot_token="bot123", channel_id="@TestChannel")
-    with respx.mock:
-        respx.post("https://api.telegram.org/botbot123/sendPhoto").mock(
-            return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 777}})
-        )
-        res = tg.publish(draft)
-        assert res.success is True
-        assert res.external_id == "777"

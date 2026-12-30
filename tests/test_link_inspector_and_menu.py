@@ -56,7 +56,6 @@ def test_telegram_menu_and_one_link_adddeal_workflow(tmp_path: Path, monkeypatch
         output_dir=str(tmp_path / "output"),
         telegram_bot_token="botXYZ",
         telegram_admin_chat_id="99999",
-        telegram_channel_id="@PublicChannel",
     )
     pipeline = MorningPipeline(settings=settings)
 

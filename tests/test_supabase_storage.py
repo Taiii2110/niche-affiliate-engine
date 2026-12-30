@@ -27,12 +27,8 @@ def test_supabase_storage_draft_crud_and_fake_discount() -> None:
     pack = ContentPack(
         topic_tag="Đời sống",
         post_title="Chuyện tiêu dùng của người trẻ",
-        telegram_post="<b>Nhịp Trẻ Threads</b>",
         threads_main_post="Góc nhìn đời sống hôm nay.",
         threads_reply_post="Deal ngon: https://s.shopee.vn/2VuT9USqL7",
-        card_headline="Chuyện tiêu dùng",
-        card_subheadline="Nhịp Trẻ Threads",
-        card_highlights=["Điểm 1"],
     )
 
     with respx.mock:

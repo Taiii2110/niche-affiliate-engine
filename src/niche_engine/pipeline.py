@@ -1,4 +1,4 @@
-"""End-to-end Threads-first content pipeline: Agent 1 (Scout) -> Agent 2 (Editor) -> Approval -> Agent 3."""
+"""End-to-end Threads-only content pipeline: Agent 1 (Scout) -> Agent 2 (Editor) -> Admin Bot -> Agent 3 (Threads)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from niche_engine.bot.approval_bot import TelegramApprovalBot
 from niche_engine.config import AppSettings, NicheConfig, load_niche_config
 from niche_engine.integrations.link_inspector import inspect_affiliate_link
 from niche_engine.llm import GeminiRouter
-from niche_engine.media.card_generator import generate_morning_card
 from niche_engine.models import DealItem, DraftRecord, PublishResult
 from niche_engine.storage import EngineStorage
 from niche_engine.supabase_storage import SupabaseStorage
@@ -33,7 +32,7 @@ def create_storage(settings: AppSettings) -> EngineStorage | SupabaseStorage:
 
 
 class MorningPipeline:
-    """Orchestrates diverse Threads & Telegram youth content creation and publishing."""
+    """Orchestrates diverse Threads youth content creation, private Telegram approval, and Threads publishing."""
 
     def __init__(self, settings: AppSettings | None = None) -> None:
         self.settings = settings or AppSettings()
@@ -79,7 +78,7 @@ class MorningPipeline:
         topic: str | None = None,
     ) -> DraftRecord:
         run_date, date_label = self._today_labels()
-        logger.info("=== Content Pipeline Start (%s | topic=%s | dry_run=%s) ===", run_date, topic or "auto", dry_run)
+        logger.info("=== Threads Pipeline Start (%s | topic=%s | dry_run=%s) ===", run_date, topic or "auto", dry_run)
 
         news_items = self.scout.scout_news(offline_llm=offline_llm, topic=topic)
         deals = self.scout.scout_deals()
@@ -95,24 +94,13 @@ class MorningPipeline:
 
         out_dir: Path = self.settings.resolve_path(self.settings.output_dir) / run_date
         out_dir.mkdir(parents=True, exist_ok=True)
-
-        card_path_str = ""
-        if self.niche.publishing.generate_visual_card:
-            card_path = generate_morning_card(
-                pack=pack,
-                brand=self.niche.brand,
-                date_label=date_label,
-                output_path=out_dir / "post_card.png",
-            )
-            card_path_str = str(card_path)
-
         self._write_preview_files(out_dir, pack)
 
         draft = self.storage.save_draft(
             run_date=run_date,
             content_pack=pack,
             email_html="",
-            card_path=card_path_str,
+            card_path="",
             news_ids=[n.item_id for n in news_items],
             deal_ids=[d.product_id for d in deals],
         )
@@ -123,7 +111,6 @@ class MorningPipeline:
 
         return draft
 
-    # Backward-compatible alias for scheduled tasks / scripts
     def run_morning(
         self,
         *,
@@ -139,38 +126,13 @@ class MorningPipeline:
             topic=topic,
         )
 
-    def rerender_draft_assets(
-        self,
-        draft: DraftRecord,
-        regenerate_card: bool = False,
-    ) -> str:
-        """Re-write preview files and optionally regenerate PNG card after manual edits."""
-        try:
-            dt = datetime.strptime(draft.run_date, "%Y-%m-%d")
-            date_label = dt.strftime("%d/%m/%Y")
-        except ValueError:
-            date_label = draft.run_date
-
-        pack = draft.content_pack
+    def rerender_draft_assets(self, draft: DraftRecord) -> None:
         out_dir: Path = self.settings.resolve_path(self.settings.output_dir) / draft.run_date
         out_dir.mkdir(parents=True, exist_ok=True)
-
-        card_path_str = draft.card_path
-        if regenerate_card and self.niche.publishing.generate_visual_card:
-            card_path = generate_morning_card(
-                pack=pack,
-                brand=self.niche.brand,
-                date_label=date_label,
-                output_path=out_dir / "post_card.png",
-            )
-            card_path_str = str(card_path)
-
-        self._write_preview_files(out_dir, pack)
-        return card_path_str
+        self._write_preview_files(out_dir, draft.content_pack)
 
     @staticmethod
     def _write_preview_files(out_dir: Path, pack) -> None:
-        (out_dir / "telegram_preview.html").write_text(pack.telegram_post, encoding="utf-8")
         (out_dir / "threads_preview.txt").write_text(
             (
                 f"=== THREADS MAIN ({len(pack.threads_main_post)} chars) ===\n"
@@ -186,7 +148,6 @@ class MorningPipeline:
         )
 
     def regenerate_threads_for_draft(self, draft_id: int) -> DraftRecord:
-        """Rewrite Threads main + reply with a fresher angle using Gemini Helium."""
         draft = self.storage.get_draft(draft_id)
         if not draft:
             raise ValueError(f"Không tìm thấy Draft #{draft_id}")
@@ -213,12 +174,11 @@ class MorningPipeline:
         )
         updated_draft = self.storage.update_draft_content(draft_id, updated_pack)
         assert updated_draft is not None
-        self.rerender_draft_assets(updated_draft, regenerate_card=False)
+        self.rerender_draft_assets(updated_draft)
         return updated_draft
 
-    def publish_draft(self, draft_id: int, target: str = "all") -> list[PublishResult]:
+    def publish_draft(self, draft_id: int, target: str = "threads") -> list[PublishResult]:
         draft = self.storage.get_draft(draft_id)
         if not draft:
             raise ValueError(f"Không tìm thấy Draft #{draft_id}")
-        targets = ["threads", "telegram"] if target == "all" else [target]
-        return self.publisher.publish_targets(draft, targets)
+        return self.publisher.publish_targets(draft, ["threads"])

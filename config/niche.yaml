@@ -1,11 +1,9 @@
-# Cấu hình nội dung đa chủ đề cho giới trẻ Việt Nam trên Threads & Telegram Channel.
-# Hỗ trợ đa dạng chủ đề: Giới trẻ, Đời sống, Công sở, Giải trí, Du lịch và Công nghệ.
+# Cấu hình hệ thống nội dung đa chủ đề cho giới trẻ Việt Nam trên Threads.
+# Điều khiển duyệt bài & quản lý link deal qua Telegram Bot cá nhân.
 
 brand:
   name: "Nhịp Trẻ Threads"
   tagline: "Chuyện đời sống, công sở, xu hướng giới trẻ và đồ đáng tiền mỗi ngày"
-  telegram_handle: "@techpulsesang_vn"
-  telegram_invite_url: "https://t.me/techpulsesang_vn"
   threads_handle: "@hoanghieu7074"
   language: "vi"
 
@@ -84,7 +82,6 @@ deals:
   min_rating: 4.5
   min_sold: 20
   verify_live_urls: true
-  # Từ khóa lọc deal đa dạng (công nghệ, tiện ích, đời sống, du lịch, học tập)
   search_keywords:
     - "bàn phím"
     - "chuột"
@@ -113,5 +110,3 @@ deals:
 publishing:
   # Giữ link affiliate ở reply thay vì bài chính trên Threads để bảo toàn reach tự nhiên
   threads_link_in_reply: true
-  # Tạo ảnh thẻ 1080x1080 cho bài Telegram Channel
-  generate_visual_card: true

@@ -38,32 +38,49 @@ def test_end_to_end_morning_pipeline_and_approval_bot(tmp_path: Path, monkeypatc
         output_dir=str(tmp_path / "output"),
         telegram_bot_token="botXYZ",
         telegram_admin_chat_id="99999",
-        telegram_channel_id="@PublicChannel",
+        threads_user_id="u123",
+        threads_access_token="tok-xyz",
     )
     pipeline = MorningPipeline(settings=settings)
     draft = pipeline.run_morning(dry_run=True, offline_llm=True)
 
     assert draft.id == 1
     assert draft.status == "pending"
-    assert Path(draft.card_path).exists()
+    assert draft.card_path == ""
 
     out_dir = tmp_path / "output" / draft.run_date
     assert not (out_dir / "newsletter_preview.html").exists()
-    assert (out_dir / "telegram_preview.html").exists()
+    assert not (out_dir / "telegram_preview.html").exists()
     assert (out_dir / "threads_preview.txt").exists()
     assert (out_dir / "content_pack.json").exists()
 
-    # Simulate Admin clicking 'pub:telegram:1' on Telegram approval bot
+    # Simulate Admin clicking 'pub:threads:1' on private Telegram control bot
     with respx.mock:
         respx.post("https://api.telegram.org/botbotXYZ/answerCallbackQuery").mock(
             return_value=httpx.Response(200, json={"ok": True})
         )
-        respx.post("https://api.telegram.org/botbotXYZ/sendPhoto").mock(
-            return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 888}})
-        )
         respx.post("https://api.telegram.org/botbotXYZ/sendMessage").mock(
             return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 889}})
         )
+        respx.post("https://graph.threads.net/v1.0/u123/threads").mock(
+            side_effect=[
+                httpx.Response(200, json={"id": "creation_main"}),
+                httpx.Response(200, json={"id": "creation_reply"}),
+            ]
+        )
+        respx.get("https://graph.threads.net/v1.0/creation_main").mock(
+            return_value=httpx.Response(200, json={"status": "FINISHED"})
+        )
+        respx.get("https://graph.threads.net/v1.0/creation_reply").mock(
+            return_value=httpx.Response(200, json={"status": "FINISHED"})
+        )
+        respx.post("https://graph.threads.net/v1.0/u123/threads_publish").mock(
+            side_effect=[
+                httpx.Response(200, json={"id": "post_main_1"}),
+                httpx.Response(200, json={"id": "post_reply_2"}),
+            ]
+        )
+        monkeypatch.setattr("niche_engine.agents.publisher.time.sleep", lambda *_a, **_kw: None)
 
         with httpx.Client() as http:
             # Unauthorized user must be blocked
@@ -71,18 +88,18 @@ def test_end_to_end_morning_pipeline_and_approval_bot(tmp_path: Path, monkeypatc
                 http,
                 {
                     "id": "cb_bad",
-                    "data": "pub:telegram:1",
+                    "data": "pub:threads:1",
                     "message": {"chat": {"id": 11111}},
                 },
             )
             assert pipeline.storage.get_draft(1).status == "pending"  # type: ignore[union-attr]
 
-            # Authorized admin approves Telegram publish
+            # Authorized admin approves Threads publish
             pipeline.approval_bot._handle_callback(
                 http,
                 {
                     "id": "cb_ok",
-                    "data": "pub:telegram:1",
+                    "data": "pub:threads:1",
                     "message": {"chat": {"id": 99999}},
                 },
             )
@@ -90,7 +107,7 @@ def test_end_to_end_morning_pipeline_and_approval_bot(tmp_path: Path, monkeypatc
     updated = pipeline.storage.get_draft(1)
     assert updated is not None
     assert updated.status == "published"
-    assert "telegram" in updated.published_targets
+    assert "threads" in updated.published_targets
     assert pipeline.storage.is_news_published("e2e-1") is True
 
 
@@ -115,7 +132,6 @@ def test_telegram_manual_edit_flow_and_validation(tmp_path: Path, monkeypatch) -
         output_dir=str(tmp_path / "output"),
         telegram_bot_token="botXYZ",
         telegram_admin_chat_id="99999",
-        telegram_channel_id="@PublicChannel",
     )
     pipeline = MorningPipeline(settings=settings)
     draft = pipeline.run_morning(dry_run=True, offline_llm=True)
@@ -124,19 +140,12 @@ def test_telegram_manual_edit_flow_and_validation(tmp_path: Path, monkeypatch) -
         respx.post("https://api.telegram.org/botbotXYZ/answerCallbackQuery").mock(
             return_value=httpx.Response(200, json={"ok": True})
         )
-        respx.post("https://api.telegram.org/botbotXYZ/sendPhoto").mock(
-            return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 901}})
-        )
         respx.post("https://api.telegram.org/botbotXYZ/sendMessage").mock(
             return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 902}})
         )
 
         with httpx.Client() as http:
-            # 1. Admin clicks "Chỉnh sửa thủ công" -> "Sửa Threads Main"
-            pipeline.approval_bot._handle_callback(
-                http,
-                {"id": "cb1", "data": f"editmenu:{draft.id}", "message": {"chat": {"id": 99999}}},
-            )
+            # 1. Admin clicks "Sửa Threads Main"
             pipeline.approval_bot._handle_callback(
                 http,
                 {"id": "cb2", "data": f"edit:threads_main_post:{draft.id}", "message": {"chat": {"id": 99999}}},
@@ -171,7 +180,7 @@ def test_telegram_manual_edit_flow_and_validation(tmp_path: Path, monkeypatch) -
             # 4. /cancel exits an active edit cleanly
             pipeline.approval_bot._handle_callback(
                 http,
-                {"id": "cb3", "data": f"edit:card_headline:{draft.id}", "message": {"chat": {"id": 99999}}},
+                {"id": "cb3", "data": f"edit:threads_reply_post:{draft.id}", "message": {"chat": {"id": 99999}}},
             )
             assert pipeline.approval_bot._pending_edit is not None
             pipeline.approval_bot._handle_message(http, {"chat": {"id": 99999}, "text": "/cancel"})

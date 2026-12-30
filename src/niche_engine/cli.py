@@ -1,11 +1,10 @@
-"""CLI entrypoint for Threads-first youth content & multi-platform affiliate engine."""
+"""CLI entrypoint for Threads-only youth content & multi-platform affiliate engine."""
 
 from __future__ import annotations
 
 import argparse
 import logging
 import sys
-from pathlib import Path
 
 from niche_engine.pipeline import MorningPipeline
 
@@ -22,29 +21,24 @@ def _configure_stdio() -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="niche-engine",
-        description="Multi-Agent Threads & Telegram Youth Content + Affiliate Engine (Gemini 4 Helium + Supabase)",
+        description="Multi-Agent Threads Youth Content & Affiliate Engine (Gemini 4 Helium + Supabase + Telegram Remote)",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Bật log chi tiết")
     sub = parser.add_subparsers(dest="command", required=True)
 
     for cmd_name in ("run-post", "run-morning"):
-        p_run = sub.add_parser(cmd_name, help="Chạy Agent 1 (Scout) + Agent 2 (Editor) tạo bài Threads & Telegram")
+        p_run = sub.add_parser(cmd_name, help="Chạy Agent 1 (Scout) + Agent 2 (Editor) tạo bài Threads")
         p_run.add_argument("--topic", default=None, help="Chọn chủ đề (gioi-tre, doi-song, cong-so, du-lich, giai-tri, cong-nghe)")
         p_run.add_argument("--dry-run", action="store_true", help="Chỉ xuất file preview local, không gửi Telegram")
         p_run.add_argument("--offline", action="store_true", help="Không gọi Gemini API, dùng mẫu offline để test")
         p_run.add_argument("--no-telegram", action="store_true", help="Không đẩy bản nháp về Telegram Admin")
 
-    p_pub = sub.add_parser("publish", help="Xuất bản một Draft đã tạo ra kênh đích")
+    p_pub = sub.add_parser("publish", help="Xuất bản một Draft đã tạo lên Threads")
     p_pub.add_argument("draft_id", type=int, help="ID của draft trong DB")
-    p_pub.add_argument(
-        "--target",
-        choices=["all", "threads", "telegram"],
-        default="all",
-        help="Kênh xuất bản",
-    )
+    p_pub.add_argument("--target", choices=["threads", "all"], default="threads", help="Kênh xuất bản")
 
     sub.add_parser("serve-bot", help="Chạy Telegram Bot điều khiển (menu lệnh, thêm link deal, duyệt & sửa bài)")
-    sub.add_parser("stats", help="Xem thống kê tin, deal, giá lịch sử và bản nháp")
+    sub.add_parser("stats", help="Xem thống kê bài viết, deal & lịch sử đăng")
     sub.add_parser("check-config", help="Kiểm tra trạng thái kết nối API trong .env và niche.yaml")
     return parser
 
@@ -81,19 +75,16 @@ def main(argv: list[str] | None = None) -> int:
                 else "Chưa điền GEMINI_API_KEY (sẽ chạy offline composer)",
             ),
             (
-                "Telegram Admin Bot",
+                "Telegram Control Bot",
                 pipeline.approval_bot.is_configured,
                 f"admin_chat={s.telegram_admin_chat_id}" if pipeline.approval_bot.is_configured else "Chưa cấu hình",
             ),
             (
-                "Telegram Channel",
-                pipeline.publisher.telegram.is_configured,
-                s.telegram_channel_id if pipeline.publisher.telegram.is_configured else "Chưa cấu hình",
-            ),
-            (
                 "Threads Graph API",
                 pipeline.publisher.threads.is_configured,
-                f"user_id={s.threads_user_id}" if pipeline.publisher.threads.is_configured else "Chưa cấu hình",
+                f"user_id={s.threads_user_id} ({pipeline.niche.brand.threads_handle})"
+                if pipeline.publisher.threads.is_configured
+                else "Chưa cấu hình",
             ),
             (
                 "AccessTrade VN API",
@@ -125,8 +116,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  - Chủ đề    : {draft.content_pack.topic_tag} | {draft.content_pack.post_title}")
         print(f"  - Deal chọn : {len(draft.content_pack.deal_spotlights)}")
         print(f"  - Preview   : {out_dir}")
-        if draft.card_path:
-            print(f"  - Card PNG  : {Path(draft.card_path)}")
         return 0
 
     if args.command == "publish":

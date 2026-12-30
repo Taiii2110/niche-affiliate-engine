@@ -1,6 +1,6 @@
-﻿# Đăng ký tác vụ tự động chạy lúc 06:30 sáng hằng ngày trên Windows Task Scheduler
+﻿# Đăng ký tác vụ tự động chạy sinh bài Threads mỗi ngày trên Windows Task Scheduler
 param(
-    [string]$TaskName = "NicheAffiliateMorningDigest",
+    [string]$TaskName = "ThreadsAffiliateEngine",
     [string]$RunTime = "06:30"
 )
 
@@ -9,7 +9,7 @@ $UvExe = (Get-Command uv -ErrorAction Stop).Source
 
 $Action = New-ScheduledTaskAction `
     -Execute $UvExe `
-    -Argument "run niche-engine run-morning" `
+    -Argument "run niche-engine run-post" `
     -WorkingDirectory $ProjectDir
 
 $Trigger = New-ScheduledTaskTrigger -Daily -At $RunTime
@@ -20,7 +20,7 @@ Register-ScheduledTask `
     -Action $Action `
     -Trigger $Trigger `
     -Settings $Settings `
-    -Description "Chạy multi-agent săn tin + lọc deal và gửi bản nháp về Telegram lúc $RunTime" `
+    -Description "Chạy multi-agent săn chủ đề + deal và gửi bản nháp Threads về bot Telegram lúc $RunTime" `
     -Force
 
-Write-Host "✅ Đã tạo Windows Scheduled Task '$TaskName' chạy lúc $RunTime mỗi ngày tại $ProjectDir"
+Write-Host "Đã tạo Windows Scheduled Task '$TaskName' chạy lúc $RunTime mỗi ngày tại $ProjectDir"

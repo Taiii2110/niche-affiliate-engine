@@ -1,4 +1,4 @@
-"""Domain models for News/Trends, Multi-Platform Deals, Threads/Telegram Content Packs, and Drafts."""
+"""Domain models for News/Trends, Multi-Platform Deals, Threads Content Packs, and Drafts."""
 
 from __future__ import annotations
 
@@ -124,10 +124,6 @@ class ContentPack(BaseModel):
     deal_spotlights: list[DealSpotlight] = Field(default_factory=list)
     threads_main_post: str
     threads_reply_post: str
-    telegram_post: str
-    card_headline: str
-    card_subheadline: str
-    card_highlights: list[str] = Field(default_factory=list)
 
 
 class DraftRecord(BaseModel):
