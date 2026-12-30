@@ -1,4 +1,4 @@
-"""Telegram Human-in-the-Loop (HITL) approval & manual editing bot."""
+"""Telegram Human-in-the-Loop (HITL) approval, command menu, manual editing & auto link deal bot."""
 
 from __future__ import annotations
 
@@ -18,6 +18,18 @@ from niche_engine.storage import EngineStorage
 
 logger = logging.getLogger(__name__)
 
+BOT_COMMANDS: list[dict[str, str]] = [
+    {"command": "menu", "description": "Mở bảng điều khiển nhanh (nút bấm)"},
+    {"command": "run", "description": "Săn tin, lọc deal và tạo bản nháp mới"},
+    {"command": "latest", "description": "Xem bản nháp mới nhất kèm nút duyệt"},
+    {"command": "adddeal", "description": "Dán link để tự trích tên, giá & ghi chú"},
+    {"command": "deals", "description": "Xem danh sách deal đa nền tảng trong kho"},
+    {"command": "deldeal", "description": "Gỡ deal hết hạn khỏi kho (/deldeal ID)"},
+    {"command": "edit", "description": "Chỉnh sửa thủ công bài viết trước khi đăng"},
+    {"command": "stats", "description": "Xem thống kê tin, deal, subscriber & lượt đăng"},
+    {"command": "cancel", "description": "Hủy thao tác đang mở"},
+]
+
 EDITABLE_FIELDS: dict[str, dict[str, object]] = {
     "telegram_digest": {
         "label": "Bài Telegram",
@@ -27,7 +39,7 @@ EDITABLE_FIELDS: dict[str, dict[str, object]] = {
     "threads_main_post": {
         "label": "Threads Main (bài chính)",
         "max_len": 500,
-        "hint": "Tối đa 500 ký tự. Nên giữ không có link để tối ưu tương tác.",
+        "hint": "Tối đa 500 ký tự. Nên giữ không có link và không icon.",
     },
     "threads_reply_post": {
         "label": "Threads Reply (bình luận gắn link)",
@@ -51,9 +63,15 @@ EDITABLE_FIELDS: dict[str, dict[str, object]] = {
     },
 }
 
+DEAL_EDIT_FIELDS: dict[str, str] = {
+    "title": "Tên sản phẩm",
+    "sale_price": "Giá bán (VNĐ, chỉ nhập số — VD: 399000)",
+    "voucher_note": "Ghi chú ưu đãi / điểm trừ",
+}
+
 
 class TelegramApprovalBot:
-    """Sends morning drafts to admin chat with inline approval & manual edit buttons."""
+    """Sends morning drafts to admin chat with command menu, auto link extraction & manual editing."""
 
     def __init__(
         self,
@@ -63,6 +81,7 @@ class TelegramApprovalBot:
         on_trigger_morning: Callable[[], DraftRecord] | None = None,
         on_rerender_draft: Callable[[DraftRecord, bool], tuple[str, str]] | None = None,
         on_regenerate_threads: Callable[[int], DraftRecord] | None = None,
+        on_inspect_link: Callable[[str], tuple[DealItem, bool]] | None = None,
         timeout: float = 35.0,
     ) -> None:
         self.settings = settings
@@ -71,10 +90,14 @@ class TelegramApprovalBot:
         self.on_trigger_morning = on_trigger_morning
         self.on_rerender_draft = on_rerender_draft
         self.on_regenerate_threads = on_regenerate_threads
+        self.on_inspect_link = on_inspect_link
         self.bot_token = settings.telegram_bot_token.strip()
         self.admin_chat_id = settings.telegram_admin_chat_id.strip()
         self.timeout = timeout
         self._pending_edit: dict[str, object] | None = None
+        self._awaiting_deal_link: bool = False
+        self._pending_deal: DealItem | None = None
+        self._pending_deal_edit_field: str | None = None
 
     @property
     def is_configured(self) -> bool:
@@ -84,23 +107,78 @@ class TelegramApprovalBot:
     def base_url(self) -> str:
         return f"https://api.telegram.org/bot{self.bot_token}"
 
+    def register_bot_commands(self, client: httpx.Client | None = None) -> bool:
+        """Register official Telegram '/' command menu next to the chat input box."""
+        if not self.bot_token:
+            return False
+        own = client is None
+        http = client or httpx.Client(timeout=15.0)
+        try:
+            resp = http.post(
+                f"{self.base_url}/setMyCommands",
+                json={"commands": BOT_COMMANDS},
+            )
+            resp.raise_for_status()
+            logger.info("Registered %d Telegram menu commands via setMyCommands.", len(BOT_COMMANDS))
+            return True
+        except Exception as exc:
+            logger.warning("Failed to register Telegram commands: %s", exc)
+            return False
+        finally:
+            if own:
+                http.close()
+
+    def build_main_menu_keyboard(self) -> dict:
+        return {
+            "inline_keyboard": [
+                [
+                    {"text": "Tạo bài mới (/run)", "callback_data": "cmd:run"},
+                    {"text": "Bản nháp mới nhất", "callback_data": "cmd:latest"},
+                ],
+                [
+                    {"text": "Thêm link Deal tự động", "callback_data": "cmd:adddeal"},
+                    {"text": "Kho Deal đang bật", "callback_data": "cmd:deals"},
+                ],
+                [
+                    {"text": "Chỉnh sửa thủ công", "callback_data": "cmd:edit"},
+                    {"text": "Thống kê hệ thống", "callback_data": "cmd:stats"},
+                ],
+            ]
+        }
+
+    def build_deal_preview_keyboard(self) -> dict:
+        return {
+            "inline_keyboard": [
+                [
+                    {"text": "Lưu vào kho Deal", "callback_data": "deal_save"},
+                    {"text": "Hủy", "callback_data": "deal_cancel"},
+                ],
+                [
+                    {"text": "Sửa tên", "callback_data": "deal_edit:title"},
+                    {"text": "Sửa giá", "callback_data": "deal_edit:sale_price"},
+                    {"text": "Sửa ghi chú", "callback_data": "deal_edit:voucher_note"},
+                ],
+            ]
+        }
+
     def build_approval_keyboard(self, draft_id: int) -> dict:
         return {
             "inline_keyboard": [
                 [
-                    {"text": "🧵 Đăng Threads", "callback_data": f"pub:threads:{draft_id}"},
-                    {"text": "🚀 Đăng tất cả", "callback_data": f"pub:all:{draft_id}"},
+                    {"text": "Đăng Threads", "callback_data": f"pub:threads:{draft_id}"},
+                    {"text": "Đăng tất cả", "callback_data": f"pub:all:{draft_id}"},
                 ],
                 [
-                    {"text": "📣 Chỉ Telegram", "callback_data": f"pub:telegram:{draft_id}"},
-                    {"text": "📧 Gửi Email", "callback_data": f"pub:email:{draft_id}"},
+                    {"text": "Chỉ Telegram", "callback_data": f"pub:telegram:{draft_id}"},
+                    {"text": "Gửi Email", "callback_data": f"pub:email:{draft_id}"},
                 ],
                 [
-                    {"text": "🔄 Viết lại Threads", "callback_data": f"regen_threads:{draft_id}"},
-                    {"text": "✏️ Chỉnh sửa thủ công", "callback_data": f"editmenu:{draft_id}"},
+                    {"text": "Viết lại Threads", "callback_data": f"regen_threads:{draft_id}"},
+                    {"text": "Chỉnh sửa thủ công", "callback_data": f"editmenu:{draft_id}"},
                 ],
                 [
-                    {"text": "❌ Bỏ qua", "callback_data": f"reject:{draft_id}"},
+                    {"text": "Menu chính", "callback_data": "cmd:menu"},
+                    {"text": "Bỏ qua", "callback_data": f"reject:{draft_id}"},
                 ],
             ]
         }
@@ -109,22 +187,51 @@ class TelegramApprovalBot:
         return {
             "inline_keyboard": [
                 [
-                    {"text": "📝 Sửa bài Telegram", "callback_data": f"edit:telegram_digest:{draft_id}"},
-                    {"text": "🧵 Sửa Threads Main", "callback_data": f"edit:threads_main_post:{draft_id}"},
+                    {"text": "Sửa bài Telegram", "callback_data": f"edit:telegram_digest:{draft_id}"},
+                    {"text": "Sửa Threads Main", "callback_data": f"edit:threads_main_post:{draft_id}"},
                 ],
                 [
-                    {"text": "💬 Sửa Threads Reply", "callback_data": f"edit:threads_reply_post:{draft_id}"},
-                    {"text": "📧 Sửa Tiêu đề Email", "callback_data": f"edit:newsletter_subject:{draft_id}"},
+                    {"text": "Sửa Threads Reply", "callback_data": f"edit:threads_reply_post:{draft_id}"},
+                    {"text": "Sửa Tiêu đề Email", "callback_data": f"edit:newsletter_subject:{draft_id}"},
                 ],
                 [
-                    {"text": "✉️ Sửa Mở đầu Email", "callback_data": f"edit:email_intro:{draft_id}"},
-                    {"text": "🖼 Sửa Tiêu đề Ảnh", "callback_data": f"edit:card_headline:{draft_id}"},
+                    {"text": "Sửa Mở đầu Email", "callback_data": f"edit:email_intro:{draft_id}"},
+                    {"text": "Sửa Tiêu đề Ảnh", "callback_data": f"edit:card_headline:{draft_id}"},
                 ],
                 [
-                    {"text": "⬅️ Quay lại duyệt đăng", "callback_data": f"back:{draft_id}"},
+                    {"text": "Quay lại duyệt đăng", "callback_data": f"back:{draft_id}"},
                 ],
             ]
         }
+
+    def send_main_menu(self, client: httpx.Client | None = None) -> None:
+        if not self.is_configured:
+            return
+        own = client is None
+        http = client or httpx.Client(timeout=self.timeout)
+        try:
+            http.post(
+                f"{self.base_url}/sendMessage",
+                json={
+                    "chat_id": self.admin_chat_id,
+                    "text": (
+                        "<b>BẢNG ĐIỀU KHIỂN TECHPULSE SÁNG</b>\n\n"
+                        "Chọn thao tác nhanh bên dưới hoặc dùng nút <b>Menu (/)</b> góc trái:\n"
+                        "- <code>/run</code> — Săn tin, lọc deal và tạo bản nháp mới\n"
+                        "- <code>/latest</code> — Xem bản nháp mới nhất để duyệt đăng\n"
+                        "- <code>/adddeal &lt;link&gt;</code> — Dán link để tự trích tên, giá, ghi chú\n"
+                        "- <code>/deals</code> — Xem các deal đa nền tảng đang bật\n"
+                        "- <code>/deldeal &lt;ID&gt;</code> — Gỡ deal đã hết hạn\n"
+                        "- <code>/edit</code> — Sửa thủ công bài viết trước khi đăng\n"
+                        "- <code>/stats</code> — Xem thống kê hệ thống"
+                    ),
+                    "parse_mode": "HTML",
+                    "reply_markup": self.build_main_menu_keyboard(),
+                },
+            )
+        finally:
+            if own:
+                http.close()
 
     def send_draft_for_approval(
         self,
@@ -139,7 +246,6 @@ class TelegramApprovalBot:
         http = client or httpx.Client(timeout=self.timeout)
         try:
             pack = draft.content_pack
-            # 1. Send generated PNG card preview if available
             card_file = Path(draft.card_path) if draft.card_path else None
             if card_file and card_file.exists():
                 with card_file.open("rb") as f:
@@ -147,12 +253,11 @@ class TelegramApprovalBot:
                         f"{self.base_url}/sendPhoto",
                         data={
                             "chat_id": self.admin_chat_id,
-                            "caption": f"🖼 Preview Card — Draft #{draft.id} ({draft.run_date})",
+                            "caption": f"Preview Card — Draft #{draft.id} ({draft.run_date})",
                         },
                         files={"photo": (card_file.name, f, "image/png")},
                     )
 
-            # 2. Send Telegram Digest preview
             http.post(
                 f"{self.base_url}/sendMessage",
                 json={
@@ -163,15 +268,14 @@ class TelegramApprovalBot:
                 },
             )
 
-            # 3. Send Threads Main + Reply preview + Control Buttons
             threads_preview = (
                 f"<b>[PREVIEW THREADS &amp; EMAIL — DRAFT #{draft.id}]</b>\n"
-                f"📧 <b>Email Subject:</b> {html.escape(pack.newsletter_subject)}\n\n"
-                f"🧵 <b>Threads Main ({len(pack.threads_main_post)} ký tự):</b>\n"
+                f"<b>Email Subject:</b> {html.escape(pack.newsletter_subject)}\n\n"
+                f"<b>Threads Main ({len(pack.threads_main_post)} ký tự):</b>\n"
                 f"{html.escape(pack.threads_main_post)}\n\n"
-                f"💬 <b>Threads Reply ({len(pack.threads_reply_post)} ký tự):</b>\n"
+                f"<b>Threads Reply ({len(pack.threads_reply_post)} ký tự):</b>\n"
                 f"{html.escape(pack.threads_reply_post)}\n\n"
-                f"👇 <b>Chọn hành động bên dưới để duyệt đăng hoặc chỉnh sửa:</b>"
+                f"<b>Chọn hành động bên dưới:</b>"
             )
             resp = http.post(
                 f"{self.base_url}/sendMessage",
@@ -198,6 +302,7 @@ class TelegramApprovalBot:
         logger.info("Approval bot polling started for admin chat %s...", self.admin_chat_id)
         offset = 0
         with httpx.Client(timeout=self.timeout) as http:
+            self.register_bot_commands(client=http)
             while True:
                 try:
                     resp = http.get(
@@ -215,6 +320,11 @@ class TelegramApprovalBot:
                 except Exception as exc:
                     logger.warning("Polling error: %s", exc)
                     time.sleep(3)
+
+    def _clear_interactive_state(self) -> None:
+        self._pending_edit = None
+        self._awaiting_deal_link = False
+        self._pending_deal_edit_field = None
 
     def _handle_update(self, http: httpx.Client, upd: dict) -> None:
         if "callback_query" in upd:
@@ -234,28 +344,109 @@ class TelegramApprovalBot:
         parts = data.split(":")
         action = parts[0]
 
+        # --- Main menu button shortcuts ---
+        if action == "cmd" and len(parts) == 2:
+            cmd_name = parts[1]
+            self._clear_interactive_state()
+            if cmd_name == "menu":
+                self._answer_cb(http, cb_id, "Mở menu chính")
+                self.send_main_menu(client=http)
+            elif cmd_name == "run":
+                self._answer_cb(http, cb_id, "Đang chạy tạo bài mới...")
+                self._trigger_morning_run(http)
+            elif cmd_name == "latest":
+                self._answer_cb(http, cb_id, "Tải bản nháp mới nhất...")
+                self._send_latest_draft(http)
+            elif cmd_name == "adddeal":
+                self._awaiting_deal_link = True
+                self._pending_deal = None
+                self._answer_cb(http, cb_id, "Hãy gửi link sản phẩm")
+                self._send_admin_text(
+                    http,
+                    "<b>Thêm link Deal tự động</b>\n"
+                    "Hãy dán <b>1 đường link Affiliate</b> (Shopee, TikTok Shop, Lazada, Tiki, CellphoneS, GITIHO, ELSA...) vào khung chat.\n"
+                    "Bot sẽ tự trích xuất <b>tên sản phẩm, giá và ghi chú</b> để bạn xác nhận trước khi lưu.\n"
+                    "<i>(Gõ <code>/cancel</code> để hủy.)</i>",
+                )
+            elif cmd_name == "deals":
+                self._answer_cb(http, cb_id, "Đang tải kho deal...")
+                self._handle_list_deals(http)
+            elif cmd_name == "edit":
+                draft = self.storage.get_latest_draft()
+                if not draft:
+                    self._answer_cb(http, cb_id, "Chưa có bản nháp nào.")
+                    self._send_admin_text(http, "Chưa có bản nháp nào để chỉnh sửa.")
+                else:
+                    self._answer_cb(http, cb_id, f"Mở menu sửa Draft #{draft.id}")
+                    self._send_edit_menu(http, draft)
+            elif cmd_name == "stats":
+                self._answer_cb(http, cb_id, "Đang tải thống kê...")
+                self._send_stats(http)
+            return
+
+        # --- Pending Deal confirmation & editing callbacks ---
+        if action == "deal_save":
+            if not self._pending_deal:
+                self._answer_cb(http, cb_id, "Không có deal nào đang chờ lưu.")
+                return
+            deal = self._pending_deal
+            self.storage.add_curated_deal(deal)
+            self._pending_deal = None
+            self._clear_interactive_state()
+            self._answer_cb(http, cb_id, "Đã lưu deal vào kho chung!")
+            self._send_admin_text(
+                http,
+                f"Đã lưu thành công deal vào kho chung Supabase!\n"
+                f"- <b>ID:</b> <code>{html.escape(deal.product_id)}</code>\n"
+                f"- <b>Sản phẩm:</b> {html.escape(deal.title)}\n"
+                f"- <b>Giá:</b> {html.escape(deal.sale_price_display or 'Theo trang ưu đãi')}\n"
+                f"- <b>Ghi chú:</b> {html.escape(deal.voucher_note or '-')}",
+            )
+            return
+
+        if action == "deal_cancel":
+            self._pending_deal = None
+            self._clear_interactive_state()
+            self._answer_cb(http, cb_id, "Đã hủy thêm deal")
+            self._send_admin_text(http, "Đã hủy thao tác thêm deal.")
+            return
+
+        if action == "deal_edit" and len(parts) == 2:
+            field = parts[1]
+            if not self._pending_deal or field not in DEAL_EDIT_FIELDS:
+                self._answer_cb(http, cb_id, "Không có deal đang chờ sửa.")
+                return
+            self._pending_deal_edit_field = field
+            self._answer_cb(http, cb_id, f"Nhập {DEAL_EDIT_FIELDS[field]} mới")
+            self._send_admin_text(
+                http,
+                f"Hãy gửi tin nhắn chứa <b>{html.escape(DEAL_EDIT_FIELDS[field])}</b> mới cho deal này (hoặc gõ <code>/cancel</code>):",
+            )
+            return
+
+        # --- Draft approval & editing callbacks ---
         if action == "reject" and len(parts) == 2:
             draft_id = int(parts[1])
-            self._pending_edit = None
+            self._clear_interactive_state()
             self.storage.update_draft_status(draft_id, "rejected")
             self._answer_cb(http, cb_id, f"Đã bỏ qua Draft #{draft_id}")
-            self._send_admin_text(http, f"❌ Đã đánh dấu bỏ qua <b>Draft #{draft_id}</b>.")
+            self._send_admin_text(http, f"Đã đánh dấu bỏ qua <b>Draft #{draft_id}</b>.")
             return
 
         if action == "regen_threads" and len(parts) == 2:
             draft_id = int(parts[1])
-            self._pending_edit = None
+            self._clear_interactive_state()
             if not self.on_regenerate_threads:
                 self._answer_cb(http, cb_id, "Chức năng viết lại Threads chưa sẵn sàng.")
                 return
             self._answer_cb(http, cb_id, f"Gemini Helium đang viết góc Threads mới cho Draft #{draft_id}...")
-            self._send_admin_text(http, f"⏳ Đang dùng Gemini Helium viết lại góc Threads cuốn hơn cho <b>Draft #{draft_id}</b>...")
+            self._send_admin_text(http, f"Đang dùng Gemini Helium viết lại góc Threads mới cho <b>Draft #{draft_id}</b>...")
             try:
                 updated = self.on_regenerate_threads(draft_id)
                 self.send_draft_for_approval(updated, client=http)
             except Exception as exc:
                 logger.exception("Threads regeneration failed")
-                self._send_admin_text(http, f"⚠️ Lỗi khi viết lại Threads: {html.escape(str(exc))}")
+                self._send_admin_text(http, f"Lỗi khi viết lại Threads: {html.escape(str(exc))}")
             return
 
         if action == "editmenu" and len(parts) == 2:
@@ -270,7 +461,7 @@ class TelegramApprovalBot:
 
         if action == "back" and len(parts) == 2:
             draft_id = int(parts[1])
-            self._pending_edit = None
+            self._clear_interactive_state()
             draft = self.storage.get_draft(draft_id)
             if not draft:
                 self._answer_cb(http, cb_id, "Không tìm thấy draft.")
@@ -296,7 +487,7 @@ class TelegramApprovalBot:
         if action == "pub" and len(parts) == 3:
             target_key = parts[1]
             draft_id = int(parts[2])
-            self._pending_edit = None
+            self._clear_interactive_state()
             draft = self.storage.get_draft(draft_id)
             if not draft:
                 self._answer_cb(http, cb_id, "Không tìm thấy draft.")
@@ -308,8 +499,8 @@ class TelegramApprovalBot:
 
             lines = [f"<b>Kết quả đăng Draft #{draft_id}:</b>"]
             for r in results:
-                icon = "✅" if r.success else "⚠️"
-                lines.append(f"{icon} <b>{r.target}</b>: {html.escape(r.detail)}")
+                status_tag = "[OK]" if r.success else "[LỖI]"
+                lines.append(f"{status_tag} <b>{r.target}</b>: {html.escape(r.detail)}")
             self._send_admin_text(http, "\n".join(lines))
 
     def _handle_message(self, http: httpx.Client, msg: dict) -> None:
@@ -320,32 +511,34 @@ class TelegramApprovalBot:
         if not text:
             return
 
-        # Commands always work (including /cancel while editing)
         if text.startswith("/cancel"):
-            if self._pending_edit:
-                draft_id = int(self._pending_edit["draft_id"])
-                self._pending_edit = None
-                self._send_admin_text(http, f"↩️ Đã hủy thao tác chỉnh sửa <b>Draft #{draft_id}</b>.")
-            else:
-                self._send_admin_text(http, "Hiện không có mục nào đang chỉnh sửa.")
-            return
-
-        if text.startswith("/start") or text.startswith("/help"):
+            had_state = bool(
+                self._pending_edit or self._awaiting_deal_link or self._pending_deal_edit_field or self._pending_deal
+            )
+            self._pending_deal = None
+            self._clear_interactive_state()
             self._send_admin_text(
                 http,
-                "🤖 <b>Niche Affiliate &amp; Newsletter Approval Bot</b>\n"
-                "• <code>/run</code> — Chạy ngay pipeline săn tin + lọc deal và gửi bản nháp\n"
-                "• <code>/latest</code> — Xem lại bản nháp mới nhất kèm nút duyệt\n"
-                "• <code>/edit</code> hoặc <code>/edit 10</code> — Chỉnh sửa thủ công bản nháp\n"
-                "• <code>/adddeal link | tên SP | giá | ghi chú</code> — Thêm link TikTok Shop, Shopee, Lazada, Tiki, SaaS vào kho chung Supabase\n"
-                "• <code>/deals</code> — Xem danh sách deal đa nền tảng đang có trong kho\n"
-                "• <code>/deldeal ID</code> — Gỡ deal đã hết hạn khỏi kho\n"
-                "• <code>/cancel</code> — Hủy thao tác chỉnh sửa đang mở\n"
-                "• <code>/stats</code> — Thống kê dữ liệu trong DB",
+                "Đã hủy thao tác hiện tại." if had_state else "Hiện không có thao tác nào đang mở.",
             )
             return
 
+        if text.startswith("/start") or text.startswith("/menu") or text.startswith("/help"):
+            self._clear_interactive_state()
+            self.send_main_menu(client=http)
+            return
+
+        if text.startswith("/stats"):
+            self._send_stats(http)
+            return
+
+        if text.startswith("/latest"):
+            self._clear_interactive_state()
+            self._send_latest_draft(http)
+            return
+
         if text.startswith("/adddeal"):
+            self._clear_interactive_state()
             self._handle_add_deal(http, text)
             return
 
@@ -357,68 +550,92 @@ class TelegramApprovalBot:
             self._handle_delete_deal(http, text)
             return
 
-        if text.startswith("/stats"):
-            st = self.storage.get_stats()
-            self._send_admin_text(
-                http,
-                "📊 <b>Thống kê hệ thống</b>\n"
-                f"• Tin đã quét / đã đăng: {st['seen_news']} / {st['published_news']}\n"
-                f"• Mốc giá đã theo dõi: {st['tracked_price_points']}\n"
-                f"• Deal đã đăng: {st['published_deals']}\n"
-                f"• Drafts (tổng / chờ duyệt): {st['drafts_total']} / {st['drafts_pending']}\n"
-                f"• Email subscribers: {st['active_subscribers']}\n"
-                f"• Lượt xuất bản thành công: {st['publish_success']}",
-            )
-            return
-
-        if text.startswith("/latest"):
-            self._pending_edit = None
-            draft = self.storage.get_latest_draft()
-            if not draft:
-                self._send_admin_text(http, "Chưa có bản nháp nào.")
-            else:
-                self.send_draft_for_approval(draft, client=http)
-            return
-
         if text.startswith("/edit"):
             tokens = text.split()
-            draft = None
-            if len(tokens) >= 2 and tokens[1].isdigit():
-                draft = self.storage.get_draft(int(tokens[1]))
-            else:
-                draft = self.storage.get_latest_draft()
+            draft = (
+                self.storage.get_draft(int(tokens[1]))
+                if len(tokens) >= 2 and tokens[1].isdigit()
+                else self.storage.get_latest_draft()
+            )
             if not draft:
                 self._send_admin_text(http, "Không tìm thấy bản nháp nào để chỉnh sửa.")
                 return
-            self._pending_edit = None
+            self._clear_interactive_state()
             self._send_edit_menu(http, draft)
             return
 
         if text.startswith("/run"):
-            self._pending_edit = None
-            if not self.on_trigger_morning:
-                self._send_admin_text(http, "Chức năng /run chưa được gắn callback.")
-                return
-            self._send_admin_text(http, "⏳ Đang quét tin mới, lọc deal và soạn bản nháp...")
-            draft = self.on_trigger_morning()
-            self.send_draft_for_approval(draft, client=http)
+            self._clear_interactive_state()
+            self._trigger_morning_run(http)
             return
 
-        # Non-command plain text: apply to active manual edit session if one is open
+        # Interactive states for non-command messages
+        if self._pending_deal_edit_field and self._pending_deal:
+            self._apply_pending_deal_field_edit(http, text)
+            return
+
+        if self._awaiting_deal_link:
+            self._awaiting_deal_link = False
+            self._inspect_and_preview_deal_url(http, text)
+            return
+
         if self._pending_edit:
             self._apply_manual_edit(http, text)
+            return
+
+        # Convenience: if user pastes a bare URL directly in chat, auto-inspect it as a deal!
+        if re.fullmatch(r"https?://\S+", text):
+            self._inspect_and_preview_deal_url(http, text)
+
+    def _trigger_morning_run(self, http: httpx.Client) -> None:
+        if not self.on_trigger_morning:
+            self._send_admin_text(http, "Chức năng /run chưa được gắn callback.")
+            return
+        self._send_admin_text(http, "Đang quét tin mới, lọc deal và soạn bản nháp...")
+        draft = self.on_trigger_morning()
+        self.send_draft_for_approval(draft, client=http)
+
+    def _send_latest_draft(self, http: httpx.Client) -> None:
+        draft = self.storage.get_latest_draft()
+        if not draft:
+            self._send_admin_text(http, "Chưa có bản nháp nào.")
+        else:
+            self.send_draft_for_approval(draft, client=http)
+
+    def _send_stats(self, http: httpx.Client) -> None:
+        st = self.storage.get_stats()
+        custom_deals = len(self.storage.list_curated_deals())
+        self._send_admin_text(
+            http,
+            "<b>Thống kê hệ thống</b>\n"
+            f"- Tin đã quét / đã đăng: {st['seen_news']} / {st['published_news']}\n"
+            f"- Mốc giá đã theo dõi: {st['tracked_price_points']}\n"
+            f"- Deal trong kho DB / đã đăng: {custom_deals} / {st['published_deals']}\n"
+            f"- Drafts (tổng / chờ duyệt): {st['drafts_total']} / {st['drafts_pending']}\n"
+            f"- Email subscribers: {st['active_subscribers']}\n"
+            f"- Lượt xuất bản thành công: {st['publish_success']}",
+        )
 
     def _handle_add_deal(self, http: httpx.Client, text: str) -> None:
         raw_body = text[len("/adddeal") :].strip()
-        if not raw_body or "|" not in raw_body:
+        if not raw_body:
+            self._awaiting_deal_link = True
+            self._pending_deal = None
             self._send_admin_text(
                 http,
-                "📌 <b>Cách thêm link Affiliate đa nền tảng (TikTok Shop, Shopee, Lazada, Tiki, SaaS):</b>\n"
-                "<code>/adddeal https://vt.tiktok.com/... | Tên sản phẩm | 399000 | Ghi chú ưu đãi / điểm trừ</code>\n\n"
-                "<i>(Giá và ghi chú có thể để trống nếu là link chiến dịch/phần mềm.)</i>",
+                "<b>Thêm link Deal tự động</b>\n"
+                "Chỉ cần gửi <b>1 đường link Affiliate</b> (Shopee, TikTok Shop, Lazada, Tiki, CellphoneS, GITIHO, ELSA...) — bot sẽ tự trích xuất <b>tên sản phẩm, giá và ghi chú</b>.\n\n"
+                "<i>Hoặc nhập nhanh thủ công theo mẫu:</i>\n"
+                "<code>/adddeal link | tên sản phẩm | giá | ghi chú</code>",
             )
             return
 
+        # Mode A: Bare URL -> auto-inspect product title, price, and note!
+        if "|" not in raw_body:
+            self._inspect_and_preview_deal_url(http, raw_body)
+            return
+
+        # Mode B: Manual pipe-separated input -> save immediately
         parts = [p.strip() for p in raw_body.split("|")]
         url = parts[0]
         title = parts[1] if len(parts) > 1 and parts[1] else ""
@@ -428,7 +645,7 @@ class TelegramApprovalBot:
         if not url.startswith(("http://", "https://")) or not title:
             self._send_admin_text(
                 http,
-                "⚠️ Cần có đủ <b>link hợp lệ (https://...)</b> và <b>tên sản phẩm</b> cách nhau bởi dấu <code>|</code>.",
+                "Cần có đủ <b>link hợp lệ (https://...)</b> và <b>tên sản phẩm</b> cách nhau bởi dấu <code>|</code>.",
             )
             return
 
@@ -454,12 +671,97 @@ class TelegramApprovalBot:
         price_disp = deal.sale_price_display or "Theo trang ưu đãi"
         self._send_admin_text(
             http,
-            f"✅ Đã thêm deal <b>{html.escape(platform_name)}</b> vào kho chung!\n"
-            f"• <b>ID:</b> <code>{html.escape(pid)}</code>\n"
-            f"• <b>Sản phẩm:</b> {html.escape(title)}\n"
-            f"• <b>Giá:</b> {html.escape(price_disp)}\n"
-            f"• <b>Link:</b> {html.escape(url)}",
+            f"Đã thêm deal <b>{html.escape(platform_name)}</b> vào kho chung!\n"
+            f"- <b>ID:</b> <code>{html.escape(pid)}</code>\n"
+            f"- <b>Sản phẩm:</b> {html.escape(title)}\n"
+            f"- <b>Giá:</b> {html.escape(price_disp)}\n"
+            f"- <b>Link:</b> {html.escape(url)}",
         )
+
+    def _inspect_and_preview_deal_url(self, http: httpx.Client, raw_url: str) -> None:
+        url_match = re.search(r"https?://\S+", raw_url)
+        if not url_match:
+            self._send_admin_text(
+                http,
+                "Không tìm thấy đường link hợp lệ (bắt đầu bằng <code>https://</code>). Hãy gửi lại link hoặc gõ <code>/cancel</code>.",
+            )
+            return
+        url = url_match.group(0).strip()
+        self._send_admin_text(http, f"Đang phân tích link và trích xuất tên sản phẩm, giá, ghi chú...\n<code>{html.escape(url)}</code>")
+
+        if self.on_inspect_link:
+            deal, metadata_found = self.on_inspect_link(url)
+        else:
+            source_code, platform_name = detect_affiliate_platform(url)
+            deal = DealItem(
+                product_id=f"{source_code.replace('curated_', '')}-{make_item_id(url)[:10]}",
+                source=source_code,
+                title=f"Sản phẩm {platform_name}",
+                shop_name=platform_name,
+                voucher_note=f"Ưu đãi trên {platform_name}.",
+                affiliate_url=url,
+            )
+            metadata_found = False
+
+        self._pending_deal = deal
+        self._pending_deal_edit_field = None
+        self._send_pending_deal_preview(http, deal, metadata_found=metadata_found)
+
+    def _send_pending_deal_preview(
+        self,
+        http: httpx.Client,
+        deal: DealItem,
+        *,
+        metadata_found: bool = True,
+    ) -> None:
+        price_str = deal.sale_price_display or "Chưa đọc được giá (bấm 'Sửa giá' nếu muốn điền)"
+        if deal.discount_pct > 0:
+            price_str += f" (-{deal.discount_pct}%)"
+        warning = (
+            "\n<i>Lưu ý: Trang sàn này chặn đọc tự động phần tên/giá, bạn bấm nút bên dưới để chỉnh nhanh trước khi lưu nhé.</i>"
+            if not metadata_found
+            else ""
+        )
+        http.post(
+            f"{self.base_url}/sendMessage",
+            json={
+                "chat_id": self.admin_chat_id,
+                "text": (
+                    "<b>THÔNG TIN SẢN PHẨM TRÍCH XUẤT TỪ LINK</b>\n\n"
+                    f"- <b>Nền tảng:</b> {html.escape(deal.shop_name or deal.source)}\n"
+                    f"- <b>Tên sản phẩm:</b> {html.escape(deal.title)}\n"
+                    f"- <b>Giá bán:</b> {html.escape(price_str)}\n"
+                    f"- <b>Ghi chú:</b> {html.escape(deal.voucher_note or '-')}\n"
+                    f"- <b>Link:</b> {html.escape(deal.affiliate_url)}"
+                    f"{warning}\n\n"
+                    "Bấm <b>Lưu vào kho Deal</b> hoặc chọn sửa nhanh bên dưới:"
+                ),
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+                "reply_markup": self.build_deal_preview_keyboard(),
+            },
+        )
+
+    def _apply_pending_deal_field_edit(self, http: httpx.Client, new_text: str) -> None:
+        assert self._pending_deal is not None and self._pending_deal_edit_field is not None
+        field = self._pending_deal_edit_field
+        if field == "sale_price":
+            digits = re.sub(r"[^\d]", "", new_text)
+            if not digits.isdigit():
+                self._send_admin_text(http, "Giá không hợp lệ — chỉ nhập số (VD: 399000), hoặc gõ <code>/cancel</code>.")
+                return
+            self._pending_deal = self._pending_deal.model_copy(update={"sale_price": int(digits)})
+        elif field == "title":
+            self._pending_deal = self._pending_deal.model_copy(update={"title": new_text.strip()[:150]})
+        elif field == "voucher_note":
+            pct_match = re.search(r"(\d{1,2})\s*%", new_text)
+            updates: dict[str, object] = {"voucher_note": new_text.strip()[:300]}
+            if pct_match and self._pending_deal.discount_pct == 0:
+                updates["discount_pct"] = int(pct_match.group(1))
+            self._pending_deal = self._pending_deal.model_copy(update=updates)
+
+        self._pending_deal_edit_field = None
+        self._send_pending_deal_preview(http, self._pending_deal, metadata_found=True)
 
     def _handle_list_deals(self, http: httpx.Client) -> None:
         deals = self.storage.list_curated_deals()
@@ -467,17 +769,17 @@ class TelegramApprovalBot:
             self._send_admin_text(
                 http,
                 "Kho deal tùy chọn trên DB đang trống (hệ thống vẫn đang dùng file <code>curated_deals.json</code> và AccessTrade).\n"
-                "Dùng <code>/adddeal link | tên SP | giá | ghi chú</code> để thêm link TikTok Shop / Lazada / SaaS ngay!",
+                "Dùng <code>/adddeal &lt;link&gt;</code> để thêm link TikTok Shop / Shopee / Lazada / SaaS ngay!",
             )
             return
-        lines = [f"<b>📦 Kho deal đa nền tảng đang bật ({len(deals)}):</b>"]
+        lines = [f"<b>Kho deal đa nền tảng đang bật ({len(deals)}):</b>"]
         for d in deals[:15]:
             price_disp = d.sale_price_display or "Ưu đãi"
             lines.append(
-                f"• <code>{html.escape(d.product_id)}</code> [{html.escape(d.shop_name or d.source)}] "
+                f"- <code>{html.escape(d.product_id)}</code> [{html.escape(d.shop_name or d.source)}] "
                 f"{html.escape(d.title[:55])} — <b>{html.escape(price_disp)}</b>"
             )
-        lines.append("\nXóa deal hết hạn: <code>/deldeal &lt;ID&gt;</code>")
+        lines.append("\nGỡ deal hết hạn: <code>/deldeal &lt;ID&gt;</code>")
         self._send_admin_text(http, "\n".join(lines))
 
     def _handle_delete_deal(self, http: httpx.Client, text: str) -> None:
@@ -488,9 +790,9 @@ class TelegramApprovalBot:
         pid = tokens[1].strip()
         ok = self.storage.deactivate_curated_deal(pid)
         if ok:
-            self._send_admin_text(http, f"🗑️ Đã gỡ deal <code>{html.escape(pid)}</code> khỏi kho.")
+            self._send_admin_text(http, f"Đã gỡ deal <code>{html.escape(pid)}</code> khỏi kho.")
         else:
-            self._send_admin_text(http, f"⚠️ Không tìm thấy deal có ID <code>{html.escape(pid)}</code>.")
+            self._send_admin_text(http, f"Không tìm thấy deal có ID <code>{html.escape(pid)}</code>.")
 
     def _send_edit_menu(self, http: httpx.Client, draft: DraftRecord) -> None:
         http.post(
@@ -498,7 +800,7 @@ class TelegramApprovalBot:
             json={
                 "chat_id": self.admin_chat_id,
                 "text": (
-                    f"✏️ <b>Chỉnh sửa thủ công — Draft #{draft.id} ({draft.run_date})</b>\n"
+                    f"<b>Chỉnh sửa thủ công — Draft #{draft.id} ({draft.run_date})</b>\n"
                     f"Chọn phần nội dung bạn muốn sửa bên dưới:"
                 ),
                 "parse_mode": "HTML",
@@ -513,12 +815,11 @@ class TelegramApprovalBot:
 
         self._send_admin_text(
             http,
-            f"✏️ <b>Đang sửa: {html.escape(str(meta['label']))} (Draft #{draft.id})</b>\n"
+            f"<b>Đang sửa: {html.escape(str(meta['label']))} (Draft #{draft.id})</b>\n"
             f"<i>{html.escape(str(meta['hint']))}</i>\n\n"
-            f"👇 Copy nội dung hiện tại bên dưới, sửa lại rồi <b>gửi tin nhắn mới</b> "
+            f"Copy nội dung hiện tại bên dưới, sửa lại rồi <b>gửi tin nhắn mới</b> "
             f"(hoặc gõ <code>/cancel</code> để hủy):",
         )
-        # Send raw current value as plain text (easy 1-tap copy on phone/desktop Telegram!)
         http.post(
             f"{self.base_url}/sendMessage",
             json={
@@ -538,7 +839,7 @@ class TelegramApprovalBot:
         if len(new_text) > max_len:
             self._send_admin_text(
                 http,
-                f"⚠️ Nội dung quá dài (<b>{len(new_text)}/{max_len} ký tự</b> cho mục "
+                f"Nội dung quá dài (<b>{len(new_text)}/{max_len} ký tự</b> cho mục "
                 f"<b>{html.escape(str(meta['label']))}</b>).\n"
                 f"Vui lòng rút gọn và gửi lại, hoặc gõ <code>/cancel</code> để hủy.",
             )
@@ -578,8 +879,8 @@ class TelegramApprovalBot:
         self._pending_edit = None
         self._send_admin_text(
             http,
-            f"✅ Đã cập nhật <b>{html.escape(str(meta['label']))}</b> cho <b>Draft #{draft_id}</b> "
-            f"({len(cleaned_value)} ký tự). Dưới đây là bản xem trước mới nhất:",
+            f"Đã cập nhật <b>{html.escape(str(meta['label']))}</b> cho <b>Draft #{draft_id}</b> "
+            f"({len(cleaned_value)} ký tự). Bản xem trước mới nhất:",
         )
         self.send_draft_for_approval(updated_draft, client=http)
 

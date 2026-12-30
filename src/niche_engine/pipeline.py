@@ -12,6 +12,7 @@ from niche_engine.agents.publisher import PublisherOrchestrator
 from niche_engine.agents.scout import ScoutAgent
 from niche_engine.bot.approval_bot import TelegramApprovalBot
 from niche_engine.config import AppSettings, NicheConfig, load_niche_config
+from niche_engine.integrations.link_inspector import inspect_affiliate_link
 from niche_engine.llm import GeminiRouter
 from niche_engine.media.card_generator import generate_morning_card
 from niche_engine.models import DraftRecord, PublishResult
@@ -56,6 +57,7 @@ class MorningPipeline:
             on_trigger_morning=lambda: self.run_morning(dry_run=False, send_to_admin=False),
             on_rerender_draft=self.rerender_draft_assets,
             on_regenerate_threads=self.regenerate_threads_for_draft,
+            on_inspect_link=lambda url: inspect_affiliate_link(url, self.llm),
         )
 
     def _today_labels(self) -> tuple[str, str]:

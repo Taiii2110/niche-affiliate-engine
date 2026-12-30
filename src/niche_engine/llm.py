@@ -63,6 +63,7 @@ class GeminiRouter:
         prompt: str,
         response_model: type[T],
         temperature: float = 0.3,
+        thinking_level_override: str | None = None,
     ) -> T:
         if not self._client:
             raise RuntimeError("GEMINI_API_KEY is not configured.")
@@ -70,7 +71,11 @@ class GeminiRouter:
         from google.genai import types
 
         last_exc: Exception | None = None
-        for model_name, thinking_level in self._candidate_models(tier):
+        candidates = self._candidate_models(tier)
+        if thinking_level_override is not None and candidates:
+            candidates[0] = (candidates[0][0], thinking_level_override.strip().upper())
+
+        for model_name, thinking_level in candidates:
             for attempt in range(2):
                 try:
                     lvl_tag = f", thinking={thinking_level}" if thinking_level else ""
