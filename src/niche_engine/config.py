@@ -113,6 +113,10 @@ class AppSettings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
 
+    # Supabase shared cloud DB (optional — falls back to local SQLite when blank)
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+
     # Runtime paths
     niche_config_path: str = "config/niche.yaml"
     database_path: str = "data/engine.db"

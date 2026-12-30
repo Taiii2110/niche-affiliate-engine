@@ -70,6 +70,13 @@ def main(argv: list[str] | None = None) -> int:
         checks = [
             ("Niche Config", True, f"{pipeline.niche.brand.name} ({len(pipeline.niche.news.rss_feeds)} RSS feeds)"),
             (
+                "Database Backend",
+                True,
+                f"Supabase Cloud ({s.supabase_url.strip()})"
+                if (s.supabase_url.strip() and s.supabase_service_role_key.strip())
+                else f"SQLite Local ({s.database_path})",
+            ),
+            (
                 "Gemini API (Model Router)",
                 pipeline.llm.is_enabled,
                 f"lọc tin={s.gemini_light_model} ({s.gemini_light_thinking_level}) | viết bài={s.gemini_smart_model} ({s.gemini_smart_thinking_level})"

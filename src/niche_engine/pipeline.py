@@ -16,8 +16,19 @@ from niche_engine.llm import GeminiRouter
 from niche_engine.media.card_generator import generate_morning_card
 from niche_engine.models import DraftRecord, PublishResult
 from niche_engine.storage import EngineStorage
+from niche_engine.supabase_storage import SupabaseStorage
 
 logger = logging.getLogger(__name__)
+
+
+def create_storage(settings: AppSettings) -> EngineStorage | SupabaseStorage:
+    if settings.supabase_url.strip() and settings.supabase_service_role_key.strip():
+        logger.info("Using Supabase shared cloud DB: %s", settings.supabase_url.strip())
+        return SupabaseStorage(
+            settings.supabase_url.strip(),
+            settings.supabase_service_role_key.strip(),
+        )
+    return EngineStorage(settings.resolve_path(settings.database_path))
 
 
 class MorningPipeline:
@@ -26,7 +37,7 @@ class MorningPipeline:
         self.niche: NicheConfig = load_niche_config(
             self.settings.resolve_path(self.settings.niche_config_path)
         )
-        self.storage = EngineStorage(self.settings.resolve_path(self.settings.database_path))
+        self.storage = create_storage(self.settings)
         self.llm = GeminiRouter(
             api_key=self.settings.gemini_api_key,
             light_model=self.settings.gemini_light_model,

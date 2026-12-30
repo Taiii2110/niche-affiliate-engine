@@ -1,0 +1,77 @@
+-- Supabase Postgres schema for Niche Affiliate & Morning Newsletter Engine
+-- Applied via migration: init_niche_engine_schema
+
+CREATE TABLE IF NOT EXISTS public.seen_news (
+    item_id TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    source TEXT NOT NULL,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    published_at TIMESTAMPTZ,
+    status TEXT NOT NULL DEFAULT 'seen'
+);
+CREATE INDEX IF NOT EXISTS idx_seen_news_status
+    ON public.seen_news (status);
+
+CREATE TABLE IF NOT EXISTS public.price_history (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    sale_price BIGINT NOT NULL,
+    original_price BIGINT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_price_history_product
+    ON public.price_history (product_id, recorded_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.published_deals (
+    product_id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    last_published_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.drafts (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    content_json JSONB NOT NULL,
+    email_html TEXT NOT NULL,
+    card_path TEXT NOT NULL DEFAULT '',
+    news_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    deal_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    admin_message_id BIGINT,
+    published_targets_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_drafts_status_id
+    ON public.drafts (status, id DESC);
+
+CREATE TABLE IF NOT EXISTS public.subscribers (
+    email TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    subscribed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.publish_logs (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    draft_id BIGINT NOT NULL REFERENCES public.drafts(id) ON DELETE CASCADE,
+    target TEXT NOT NULL,
+    external_id TEXT NOT NULL DEFAULT '',
+    success BOOLEAN NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_publish_logs_draft_id
+    ON public.publish_logs (draft_id);
+
+-- Row Level Security enabled on all exposed public tables.
+-- Backend uses secret/service_role key (bypasses RLS); anon/authenticated remain locked down.
+ALTER TABLE public.seen_news ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.price_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.published_deals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.drafts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.subscribers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.publish_logs ENABLE ROW LEVEL SECURITY;
